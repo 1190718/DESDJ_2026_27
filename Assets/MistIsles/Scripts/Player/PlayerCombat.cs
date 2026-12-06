@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Collections.Generic;
+using MistIsles.Bosses.Kraken;
 using MistIsles.Core;
+using MistIsles.Rules;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -84,6 +86,8 @@ namespace MistIsles.Player
             if (hasAttackParameter)
                 animator.SetTrigger(AttackId);
             AudioManager.Play(Sfx.SwordSwing, transform.position);
+            // a swing is a noise: on Whispering Pines it gives the player away
+            NoiseSystem.Emit(transform.position, PlayerNoise.Instance != null ? PlayerNoise.Instance.SwingRadius : 8f, true, gameObject);
 
             // the visible "air mark": alternates direction and tilt so combos read as separate cuts
             yield return new WaitForSeconds(slashDelay);
@@ -97,13 +101,28 @@ namespace MistIsles.Player
 
             Vector3 centre = transform.position + Vector3.up * hitHeight + transform.forward * reach;
             var already = new HashSet<Health>();
+            bool struck = false;
             foreach (Collider c in Physics.OverlapSphere(centre, hitRadius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
                 Health target = c.GetComponentInParent<Health>();
                 if (target == null || target.IsDead || IsSelf(target, c) || !already.Add(target))
                     continue;
                 target.TakeDamage(new DamageInfo(damage, c.ClosestPoint(centre), transform.forward, gameObject));
+                struck = true;
             }
+            // the kraken's crystals are trigger colliders and have no Health
+            var crystals = new HashSet<KrakenWeakPoint>();
+            foreach (Collider c in Physics.OverlapSphere(centre, hitRadius + 0.6f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
+            {
+                KrakenWeakPoint wp = c.GetComponentInParent<KrakenWeakPoint>();
+                if (wp != null && crystals.Add(wp))
+                {
+                    wp.TakeDamage(damage);
+                    struck = true;
+                }
+            }
+            if (struck)
+                NoiseSystem.Emit(centre, PlayerNoise.Instance != null ? PlayerNoise.Instance.HitRadius : 11f, true, gameObject);
         }
 
         private void FaceNearestEnemy()

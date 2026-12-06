@@ -1198,6 +1198,10 @@ MonoBehaviour:
   attackCooldown: 1.7
   attackDuration: 0.9
   attackHitMoment: 0.45
+  attackStartAngle: 25
+  attackHitAngle: 70
+  standOffDistance: 3.2
+  protectedPatience: 5
   lootPrefab: {fileID: 3144928681262208500, guid: 2733a3aceee89fe45900d0c3170440d3, type: 3}
   lootCount: 3
   corpseLifetime: 4

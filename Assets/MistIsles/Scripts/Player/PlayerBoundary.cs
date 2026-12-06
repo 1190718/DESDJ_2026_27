@@ -14,6 +14,9 @@ namespace MistIsles.Player
     ///
     /// The limit follows the island's coastline (IslandController builds a mask of its land plus
     /// a strip of sea). At the edge the player slides along it instead of stopping dead.
+    ///
+    /// It also keeps the player out of islands that are still locked (the island before them is
+    /// not cleared yet), whether they arrive by raft or by wading along the shallows.
     /// </summary>
     [DefaultExecutionOrder(150)]
     public class PlayerBoundary : MonoBehaviour
@@ -29,10 +32,15 @@ namespace MistIsles.Player
 
         private void OnEnable() => lastPosition = transform.position;
 
+        private float nextLockedToast;
+
         private void Update()
         {
-            IslandController island = IslandController.PlayerIsland;
             Vector3 pos = transform.position;
+            if (!RaftTravel.PlayerAboard && KeepOutOfLockedIsland(pos))
+                return;
+
+            IslandController island = IslandController.PlayerIsland;
             if (island == null || !island.ConfinesPlayer || RaftTravel.PlayerAboard)
             {
                 lastPosition = pos;
@@ -62,6 +70,26 @@ namespace MistIsles.Player
                 transform.position = target;
             island.NotifyBoundaryHit();
             lastPosition = transform.position;
+        }
+
+        /// <summary>Stepping into a locked island's area: back to where we came from.</summary>
+        private bool KeepOutOfLockedIsland(Vector3 pos)
+        {
+            IslandController here = IslandController.At(pos);
+            if (here == null || !here.Locked || IslandController.At(lastPosition) == here)
+                return false;
+            if (controller != null && controller.enabled)
+                controller.Move(lastPosition - pos);
+            else
+                transform.position = lastPosition;
+            if (Time.time >= nextLockedToast)
+            {
+                nextLockedToast = Time.time + 4f;
+                string before = here.RequiredIsland != null ? here.RequiredIsland.IslandName : "the previous island";
+                MistIsles.UI.GameHUD.Toast($"A wall of mist hides {here.IslandName}. Free {before} first.", MistIsles.UI.GameHUD.Neutral, 3f);
+            }
+            lastPosition = transform.position;
+            return true;
         }
     }
 }
