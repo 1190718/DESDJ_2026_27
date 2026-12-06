@@ -26,6 +26,10 @@ namespace MistIsles.World
     /// It hands its rule to every creature and camp on the island, so the rule lives in one asset.
     /// CheckpointManager calls RuleSolved() when this island's checkpoint is completed and
     /// only unlocks the next island's checkpoint once this island is cleared.
+    ///
+    /// An island can require another one: until that island is cleared, the mist keeps the player
+    /// off its shore (PlayerBoundary and the raft both ask Locked). When the last island is
+    /// cleared the game's end card appears.
     /// </summary>
     public class IslandController : MonoBehaviour
     {
@@ -33,13 +37,15 @@ namespace MistIsles.World
 
         [SerializeField] private string islandName = "Still Shore";
         [SerializeField] private IslandRule rule;
-        [SerializeField] private ShoreGuardian guardian;
+        [SerializeField] private IslandGuardian guardian;
         [SerializeField] private IslandMist mist;
         [SerializeField] private RaftTravel raft;
         [SerializeField] private Transform respawnPoint;
         [Tooltip("World-space area of the island, used to know where the player is.")]
         [SerializeField] private Bounds area = new Bounds(Vector3.zero, new Vector3(80f, 60f, 80f));
         [SerializeField] private int clearReward = 25;
+        [Tooltip("This island stays closed (a wall of mist) until the required island is cleared.")]
+        [SerializeField] private IslandController requiredIsland;
 
         [Header("Exploration")]
         [Tooltip("The island's rule card. Sealed until enough map fragments are found.")]
@@ -103,9 +109,9 @@ namespace MistIsles.World
                     case IslandState.RuleSolved: return guardian != null ? $"Defeat the {guardian.DisplayName}" : "The island is calming down...";
                     default:
                         if (raft == null)
-                            return "Island cleared";
+                            return AllCleared() ? "The archipelago is free. Explore as you like." : "Island cleared";
                         if (raft.Aboard)
-                            return $"Steer the raft with WASD towards {raft.DestinationName}. Press E near a shore to step off.";
+                            return $"Sail to {raft.NavigationHint}. Hold W to go where the camera looks; press E near the shore to step off.";
                         return raft.AtFarShore
                             ? $"Explore {raft.DestinationName}. Your raft waits on the water to take you back."
                             : $"Board the raft by the shore (E) and sail to {raft.DestinationName}";
@@ -121,7 +127,7 @@ namespace MistIsles.World
             ambushSize = ambushCount;
         }
 
-        public void Configure(string name, IslandRule islandRule, ShoreGuardian islandGuardian, IslandMist islandMist,
+        public void Configure(string name, IslandRule islandRule, IslandGuardian islandGuardian, IslandMist islandMist,
                               RaftTravel islandRaft, Transform respawn, Bounds bounds)
         {
             islandName = name;
@@ -132,6 +138,26 @@ namespace MistIsles.World
             respawnPoint = respawn;
             area = bounds;
         }
+
+        public void SetRequiredIsland(IslandController island) => requiredIsland = island;
+
+        /// <summary>Closed until the island before it has been freed.</summary>
+        public bool Locked => requiredIsland != null && requiredIsland.State != IslandState.Cleared;
+        public IslandController RequiredIsland => requiredIsland;
+
+        /// <summary>The island whose area contains this point (ignoring height), if any.</summary>
+        public static IslandController At(Vector3 p)
+        {
+            foreach (IslandController i in All)
+            {
+                Bounds a = i.area;
+                if (p.x >= a.min.x && p.x <= a.max.x && p.z >= a.min.z && p.z <= a.max.z)
+                    return i;
+            }
+            return null;
+        }
+
+        public static IReadOnlyList<IslandController> Islands => All;
 
         private void OnEnable() => All.Add(this);
         private void OnDisable() => All.Remove(this);
@@ -497,6 +523,16 @@ namespace MistIsles.World
                 Clear();
         }
 
+        /// <summary>Editor/dev cheat: free the island at once (the raft appears).</summary>
+        public void DevClear()
+        {
+            if (State == IslandState.Cleared)
+                return;
+            if (card != null)
+                card.SetSealed(false);
+            Clear();
+        }
+
         private void Clear()
         {
             if (State == IslandState.Cleared)
@@ -510,10 +546,31 @@ namespace MistIsles.World
             // clearing the island banks the run: these shells can no longer be lost
             Wallet.Instance?.StartRun();
             AudioManager.Play(Sfx.MistLift);
-            GameHUD.Banner($"{islandName} is free", "The mist lifts. A raft drifts ashore.");
+            bool last = AllCleared();
+            GameHUD.Banner($"{islandName} is free", last ? "The last of the mist is gone." : "The mist lifts. A raft drifts ashore.");
             StateChanged?.Invoke(this);
             onCleared?.Invoke();
             onCleared = null;
+            if (last)
+                StartCoroutine(EndOfGame());
+        }
+
+        private static bool AllCleared()
+        {
+            foreach (IslandController i in All)
+                if (i.State != IslandState.Cleared)
+                    return false;
+            return All.Count > 0;
+        }
+
+        private System.Collections.IEnumerator EndOfGame()
+        {
+            yield return new WaitForSeconds(6f);
+            string stats = $"Time {GameStats.FormatTime(GameStats.PlayTime)}   ·   Creatures defeated {GameStats.CrabsDefeated}   ·   " +
+                           $"Wrong rules {GameStats.WrongAnswers}   ·   Deaths {GameStats.Deaths}   ·   Shells {GameStats.ShellsCollected}";
+            GameHUD.ShowEndCard("The Mist Isles are free",
+                "You read the hidden law of every island: the shore that moves only when you move, the pines that hunt by sound, " +
+                "and the sea that protects you. The cartographer's map is complete.", stats);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

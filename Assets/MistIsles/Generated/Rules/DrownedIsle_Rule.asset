@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6957008ab3cd43479e4689d8d2f7a850, type: 3}
+  m_Name: DrownedIsle_Rule
+  m_EditorClassIdentifier: Assembly-CSharp::MistIsles.Rules.DrownedIsleRule
+  ruleName: 'Drowned Isle: the water protects you'
+  hint: The creatures stop at the edge of every puddle... why won't they follow you in?
+  revealText: 'The hidden rule: on Drowned Isle nothing can hurt you while you stand in water. Even the Kraken.'
+  difficulty:
+    chaseSpeedMultiplier: 1.3
+    loseInterestAfter: 7
+    leashRange: 34
+    attackCooldownMultiplier: 0.75
+    damageBonus: 2
+    provokedMemory: 6
+    counterAttack: 1
+  sightMultiplier: 1.35

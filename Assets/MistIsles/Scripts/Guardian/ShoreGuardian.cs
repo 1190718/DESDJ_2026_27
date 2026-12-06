@@ -23,7 +23,7 @@ namespace MistIsles.Guardian
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     [RequireComponent(typeof(Health))]
-    public class ShoreGuardian : MonoBehaviour
+    public class ShoreGuardian : IslandGuardian
     {
         public enum Phase { Dormant, Emerging, Fighting, Dead }
 
@@ -95,11 +95,10 @@ namespace MistIsles.Guardian
         public Phase Current { get; private set; } = Phase.Dormant;
         public bool Vulnerable { get; private set; }
         public bool Frozen { get; private set; }
-        public string DisplayName => displayName;
+        public override string DisplayName => displayName;
         public Health Health => health;
-        public event Action Defeated;
 
-        public void SetRule(IslandRule newRule) => rule = newRule;
+        public override void SetRule(IslandRule newRule) => rule = newRule;
 
         private void Awake()
         {
@@ -136,7 +135,7 @@ namespace MistIsles.Guardian
         /// health, its phase-two minions vanish and the boss bar/music go back to normal.
         /// Does nothing once it has been defeated.
         /// </summary>
-        public void ResetToDormant()
+        public override void ResetToDormant()
         {
             if (Current == Phase.Dead)
                 return;
@@ -185,7 +184,7 @@ namespace MistIsles.Guardian
         }
 
         /// <summary>Called by the IslandController when the rule card is answered correctly.</summary>
-        public void Awaken()
+        public override void Awaken()
         {
             if (Current == Phase.Dormant)
                 StartCoroutine(Emerge());
@@ -196,7 +195,7 @@ namespace MistIsles.Guardian
             Current = Phase.Emerging;
             foreach (Renderer r in renderers)
                 r.enabled = true;
-            if (animator != null)
+            if (animator.CanPlay())
                 animator.SetTrigger(RoarId);
             AudioManager.PlayMusic(MusicTrack.Guardian);
             AudioManager.Play(Sfx.GuardianSlam, restPosition, 0f);
@@ -273,7 +272,7 @@ namespace MistIsles.Guardian
                 }
             }
 
-            if (animator != null)
+            if (animator.CanPlay())
                 animator.SetFloat(SpeedId, agent.velocity.magnitude / Mathf.Max(0.01f, chaseSpeed));
         }
 
@@ -294,7 +293,7 @@ namespace MistIsles.Guardian
         {
             attacking = true;
             bool slam = phaseTwo;
-            if (animator != null)
+            if (animator.CanPlay())
                 animator.SetTrigger(slam ? SlamId : AttackId);
             float start = clock;
             bool landed = false;
@@ -371,7 +370,7 @@ namespace MistIsles.Guardian
         private void EnterPhaseTwo()
         {
             phaseTwo = true;
-            if (animator != null)
+            if (animator.CanPlay())
                 animator.SetTrigger(RoarId);
             AudioManager.Play(Sfx.GuardianRoar, transform.position, 0f);
             GameHUD.Toast($"The {displayName} calls the tide for help!", GameHUD.Danger, 3f);
@@ -400,14 +399,13 @@ namespace MistIsles.Guardian
                 agent.isStopped = true;
             agent.enabled = false;
             if (animator != null)
-            {
                 animator.speed = 1f;
+            if (animator.CanPlay())
                 animator.SetTrigger(DieId);
-            }
             AudioManager.Play(Sfx.GuardianRoar, transform.position, 0f, 0.8f);
             AudioManager.PlayMusic(MusicTrack.Island);
             GameHUD.HideBoss();
-            Defeated?.Invoke();
+            RaiseDefeated();
         }
 
         private void OnDrawGizmosSelected()

@@ -15,4 +15,12 @@ MonoBehaviour:
   ruleName: 'Still Shore: they move only when you move'
   hint: The crabs watch you closely... try standing completely still.
   revealText: 'The hidden rule: on Still Shore, nothing moves unless you do. Stand still to freeze them!'
+  difficulty:
+    chaseSpeedMultiplier: 1
+    loseInterestAfter: 3.5
+    leashRange: 20
+    attackCooldownMultiplier: 1
+    damageBonus: 0
+    provokedMemory: 2
+    counterAttack: 0
   reactionDelay: 0.1

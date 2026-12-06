@@ -32,8 +32,9 @@ namespace MistIsles.EditorTools
     ///      components, NavMesh, mob camps, a hidden map fragment, guardian, mist, raft and the
     ///      rule-builder card to the open GameScene. Safe to run again (it rebuilds what it owns).
     ///   3. Create Main Menu Scene, if Assets/Scenes/MainMenu.unity is missing.
+    /// Islands 2 and 3 (Whispering Pines, Drowned Isle) live in MistIslesSetup.Islands.cs.
     /// </summary>
-    public static class MistIslesSetup
+    public static partial class MistIslesSetup
     {
         private const string Root = "Assets/MistIsles";
         private const string Gen = Root + "/Generated";
@@ -54,6 +55,8 @@ namespace MistIsles.EditorTools
         private const string StarterControllerPath = "Assets/Starter Assets/Runtime/ThirdPersonController/Character/Animations/StarterAssetsThirdPerson.controller";
         private const string HeroAttackFbx = "Assets/RPG Tiny Hero Duo/Animation/SwordAndShield/Attack01_SwordAndShiled.fbx";
         private const string RaftFbx = "Assets/EmaceArt - raft on the desert/Meshes/EA04_Wehicule_Raft_01a.fbx";
+        // the pack's prefab carries the textured wood materials (the bare FBX imports untextured, white)
+        private const string RaftPrefab = "Assets/EmaceArt - raft on the desert/Prefabs/Wehicule/Raft/EA04_Wehicule_Raft_01a_PRE.prefab";
 
         private const int WaterLayer = 4;
         private const int IgnoreRaycastLayer = 2;
@@ -79,6 +82,7 @@ namespace MistIsles.EditorTools
             BuildFragmentPrefab();
             BuildSlashMaterial();
             BuildPlayerController();
+            BuildIslandAssets();
             Debug.Log("[Mist Isles] Common mobs: " + mobSource);
 
             AssetDatabase.SaveAssets();
@@ -819,14 +823,16 @@ namespace MistIsles.EditorTools
             ClearChildren(Child(island.transform, "MistIsles_Enemies"));
 
             Transform guardianParent = Child(island.transform, "MistIsles_Guardian");
+            // a guardian already in the scene keeps the spot it was given (moved by hand or not)
+            bool keepGuardian = KeptPose<IslandGuardian>(guardianParent, out Vector3 keptPos, out Quaternion keptRot);
             ClearChildren(guardianParent);
-            Vector3 arena = FindArena(anchor, playerStart) ?? anchor + Vector3.forward * 10f;
+            Vector3 arena = keepGuardian ? keptPos : FindArena(anchor, playerStart) ?? anchor + Vector3.forward * 10f;
             var guardianGo = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(GuardianPrefabPath), guardianParent);
             Vector3 face = playerStart - arena;
             face.y = 0f;
-            guardianGo.transform.SetPositionAndRotation(arena, face.sqrMagnitude > 0.01f ? Quaternion.LookRotation(face) : Quaternion.identity);
+            guardianGo.transform.SetPositionAndRotation(arena, keepGuardian ? keptRot : face.sqrMagnitude > 0.01f ? Quaternion.LookRotation(face) : Quaternion.identity);
             Undo.RegisterCreatedObjectUndo(guardianGo, "Shore Guardian");
-            log.AppendLine($"  Guardian arena: {arena}");
+            log.AppendLine(keepGuardian ? $"  Guardian kept where it was placed: {arena}" : $"  Guardian arena: {arena}");
 
             Transform respawn = Child(island.transform, "MistIsles_Respawn");
             respawn.SetPositionAndRotation(playerStart, player.transform.rotation);
@@ -883,7 +889,7 @@ namespace MistIsles.EditorTools
 
             IslandController controller = GetOrAdd<IslandController>(island);
             IslandMist mist = SetUpMist(island, area);
-            RaftTravel raft = SetUpRaft(island, island2, area, log);
+            RaftTravel raft = SetUpRaft(island, island2, area, "Still Shore", "Whispering Pines", "MistIsles_Island2_Landing", log);
 
             Undo.RecordObject(controller, "Configure island");
             controller.Configure("Still Shore", rule, guardianGo.GetComponent<ShoreGuardian>(), mist, raft, respawn, area);
@@ -1043,7 +1049,7 @@ namespace MistIsles.EditorTools
             bool first = true;
             foreach (Renderer r in island.GetComponentsInChildren<Renderer>())
             {
-                if (r.gameObject.name.StartsWith("MistIsles") || r.GetComponentInParent<Checkpoint>() != null || r.GetComponentInParent<NavMeshAgent>() != null)
+                if (UnderMistIsles(r.transform) || r.GetComponentInParent<Checkpoint>() != null || r.GetComponentInParent<NavMeshAgent>() != null)
                     continue;
                 if (first) { b = r.bounds; first = false; }
                 else b.Encapsulate(r.bounds);
@@ -1052,7 +1058,7 @@ namespace MistIsles.EditorTools
             return b;
         }
 
-        private static NavMeshSurface BakeNavMesh(GameObject island, Bounds area, StringBuilder log)
+        private static NavMeshSurface BakeNavMesh(GameObject island, Bounds area, StringBuilder log, string label = "StillShore")
         {
             NavMeshSurface surface = GetOrAdd<NavMeshSurface>(island);
             Undo.RecordObject(surface, "NavMesh");
@@ -1067,13 +1073,13 @@ namespace MistIsles.EditorTools
             string scenePath = island.scene.path;
             string dir = Path.Combine(Path.GetDirectoryName(scenePath) ?? "Assets/Scenes", Path.GetFileNameWithoutExtension(scenePath)).Replace('\\', '/');
             EnsureFolder(dir);
-            string assetPath = dir + "/NavMesh-StillShore.asset";
+            string assetPath = dir + $"/NavMesh-{label}.asset";
             AssetDatabase.DeleteAsset(assetPath);
             AssetDatabase.CreateAsset(surface.navMeshData, assetPath);
             EditorUtility.SetDirty(surface);
 
             NavMeshTriangulation tri = NavMesh.CalculateTriangulation();
-            log.AppendLine($"  NavMesh baked over Still Shore ({tri.indices.Length / 3} triangles) → {assetPath}");
+            log.AppendLine($"  NavMesh baked over {label} ({tri.indices.Length / 3} triangles in the scene) → {assetPath}");
             return surface;
         }
 
@@ -1089,12 +1095,18 @@ namespace MistIsles.EditorTools
             GetOrAdd<Volume>(t.gameObject);
             IslandMist mist = GetOrAdd<IslandMist>(t.gameObject);
             SetField(mist, "island", island.GetComponent<IslandController>());
+            SetField(mist, "bankMaterial", MistBankMaterial());
             return mist;
         }
 
-        private static RaftTravel SetUpRaft(GameObject island, GameObject island2, Bounds area, StringBuilder log)
+        private static RaftTravel SetUpRaft(GameObject island, GameObject island2, Bounds area, string originName, string destinationName, string landingName, StringBuilder log)
         {
             Transform raftRoot = Child(island.transform, "MistIsles_Raft");
+            // a raft already in the scene keeps the spot and heading it was given (moved by hand or not)
+            Transform oldVisual = raftRoot.Find("Visual");
+            bool keepRaft = oldVisual != null;
+            Vector3 keptRaftPos = keepRaft ? oldVisual.position : Vector3.zero;
+            Quaternion keptRaftRot = keepRaft ? oldVisual.rotation : Quaternion.identity;
             ClearChildren(raftRoot);
             Vector3 centre = area.center;
             Vector3 target = island2 != null ? island2.transform.position : centre + Vector3.forward * 60f;
@@ -1116,7 +1128,9 @@ namespace MistIsles.EditorTools
             raftRoot.rotation = Quaternion.LookRotation(dir);
 
             GameObject visual;
-            var raftModel = AssetDatabase.LoadAssetAtPath<GameObject>(RaftFbx);
+            var raftModel = AssetDatabase.LoadAssetAtPath<GameObject>(RaftPrefab);
+            if (raftModel == null)
+                raftModel = AssetDatabase.LoadAssetAtPath<GameObject>(RaftFbx);
             if (raftModel != null)
             {
                 visual = (GameObject)PrefabUtility.InstantiatePrefab(raftModel, raftRoot);
@@ -1130,43 +1144,67 @@ namespace MistIsles.EditorTools
             }
             visual.name = "Visual";
             float waterY = GameObject.Find("Ocean") != null ? GameObject.Find("Ocean").transform.position.y : 0f;
-            visual.transform.position = new Vector3(shore.x, waterY + 0.15f, shore.z) + dir * 3f;
-            visual.transform.rotation = Quaternion.LookRotation(dir);
+            if (keepRaft)
+                visual.transform.SetPositionAndRotation(keptRaftPos, keptRaftRot);
+            else
+            {
+                visual.transform.position = new Vector3(shore.x, waterY + 0.15f, shore.z) + dir * 3f;
+                visual.transform.rotation = Quaternion.LookRotation(dir);
+            }
 
             EnsureColliders(island2, log);
-            Transform landing = Child(island.transform, "MistIsles_Island2_Landing");
-            landing.position = FindLanding(island2, centre) ?? target + Vector3.up * 3f;
-            Vector3 back = centre - landing.position;
-            back.y = 0f;
-            landing.rotation = back.sqrMagnitude > 0.01f ? Quaternion.LookRotation(-back) : Quaternion.identity;
+            Transform existingLanding = island.transform.Find(landingName);
+            bool keepLanding = existingLanding != null && island2 != null && IslandBounds(island2).Contains(existingLanding.position);
+            Transform landing = Child(island.transform, landingName);
+            if (!keepLanding)
+            {
+                landing.position = FindLanding(island2, centre) ?? target + Vector3.up * 3f;
+                Vector3 back = centre - landing.position;
+                back.y = 0f;
+                landing.rotation = back.sqrMagnitude > 0.01f ? Quaternion.LookRotation(-back) : Quaternion.identity;
+            }
 
             RaftTravel raft = GetOrAdd<RaftTravel>(raftRoot.gameObject);
             Undo.RecordObject(raft, "Raft");
-            raft.Configure(landing, "Whispering Pines", visual, "Still Shore");
+            raft.Configure(landing, destinationName, visual, originName);
             EditorUtility.SetDirty(raft);
-            log.AppendLine($"  Raft at {shore}; landing on Island_02 at {landing.position} (move 'MistIsles_Island2_Landing' if needed).");
+            log.AppendLine((keepRaft ? $"  Raft kept where it was placed ({keptRaftPos})" : $"  Raft at {shore}")
+                           + $"; landing on {(island2 != null ? island2.name : destinationName)} at {landing.position} (move '{landingName}' if needed).");
             return raft;
         }
 
         /// <summary>
-        /// Island_02 is only scenery for now; without colliders the player would fall through
-        /// it after sailing. Gives every mesh without a collider a MeshCollider (static scenery).
+        /// The imported islands came as scenery; without colliders the player would fall through
+        /// them after sailing. Gives every solid mesh without a collider a MeshCollider (static
+        /// scenery). Grass, flowers and low levels of detail are skipped so they do not trip the player.
         /// </summary>
         private static void EnsureColliders(GameObject island2, StringBuilder log)
         {
             if (island2 == null)
                 return;
-            int added = 0;
+            int added = 0, removed = 0;
             foreach (MeshFilter mf in island2.GetComponentsInChildren<MeshFilter>(true))
             {
-                if (mf.sharedMesh == null || mf.GetComponent<Collider>() != null || mf.GetComponentInParent<Checkpoint>() != null)
+                if (mf.sharedMesh == null || mf.GetComponentInParent<Checkpoint>() != null || UnderMistIsles(mf.transform))
+                    continue;
+                if (IsFoliage(mf.gameObject))
+                {
+                    // grass and flowers must not trip the player (an earlier version gave them colliders)
+                    if (mf.TryGetComponent(out MeshCollider old) && old.sharedMesh == mf.sharedMesh)
+                    {
+                        Undo.DestroyObjectImmediate(old);
+                        removed++;
+                    }
+                    continue;
+                }
+                if (mf.GetComponent<Collider>() != null)
                     continue;
                 var col = Undo.AddComponent<MeshCollider>(mf.gameObject);
                 col.sharedMesh = mf.sharedMesh;
                 added++;
             }
-            if (added > 0)
-                log.AppendLine($"  Island_02: added {added} mesh colliders so the player can walk on it.");
+            if (added > 0 || removed > 0)
+                log.AppendLine($"  {island2.name}: added {added} mesh colliders so the player can walk on it, removed {removed} from grass/flowers.");
         }
 
         private static Vector3? FindLanding(GameObject island2, Vector3 fromCentre)
@@ -1311,6 +1349,9 @@ namespace MistIsles.EditorTools
             {
                 if (mb == null || !mb.GetType().Name.StartsWith("Kraken"))
                     continue;
+                // island 3's KrakenGuardian, puddles and shallow-water zones belong to the island
+                if (UnderMistIsles(mb.transform))
+                    continue;
                 GameObject root = PrefabUtility.GetOutermostPrefabInstanceRoot(mb.gameObject);
                 if (root == null)
                 {
@@ -1362,6 +1403,15 @@ namespace MistIsles.EditorTools
             if (NavMesh.SamplePosition(p, out NavMeshHit hit, radius, NavMesh.AllAreas))
                 return hit.position;
             return null;
+        }
+
+        /// <summary>World pose of the first <typeparamref name="T"/> under a parent, if there is one.</summary>
+        private static bool KeptPose<T>(Transform parent, out Vector3 position, out Quaternion rotation) where T : Component
+        {
+            T existing = parent.GetComponentInChildren<T>(true);
+            position = existing != null ? existing.transform.position : Vector3.zero;
+            rotation = existing != null ? existing.transform.rotation : Quaternion.identity;
+            return existing != null;
         }
 
         private static Transform Child(Transform parent, string name)
