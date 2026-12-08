@@ -208,9 +208,12 @@ namespace MistIsles.EditorTools
                 if (GameObject.Find(n) is GameObject isl)
                 {
                     EnsureColliders(isl, log);
+                    bool pines = n == "Island_02";
+                    if (pines)
+                        LevelEchoTop(isl, log);
                     Physics.SyncTransforms();
                     Bounds b = IslandBounds(isl);
-                    BakeNavMesh(isl, b, log, label);
+                    BakeNavMesh(isl, b, log, label, pines);
                     // ladders between its cliff terraces and the landing, before the rafts that sail there are set up
                     BuildIslandNetwork(isl, b, RaftApproach(GameObject.Find(from), isl), log);
                 }
@@ -247,6 +250,10 @@ namespace MistIsles.EditorTools
                 nextName = "Drowned Isle",
                 nextLanding = Island3Landing,
                 campSpacing = 8f,
+                // the warden's plateau is lifted level with the flowers, and the creatures walk on
+                // what the player walks on (not on the drawn grass)
+                level = LevelEchoTop,
+                physicsNavMesh = true,
             };
             var slime = AssetDatabase.LoadAssetAtPath<GameObject>(SlimePrefabPath);
             var turtle = AssetDatabase.LoadAssetAtPath<GameObject>(TurtlePrefabPath);
@@ -327,6 +334,9 @@ namespace MistIsles.EditorTools
             /// <summary>Places the guardian; returns it and the arena position.</summary>
             public System.Func<IslandContext, (IslandGuardian, Vector3)> guardian;
             public System.Action<IslandContext> extras;
+            /// <summary>Reshapes the island before the NavMesh is baked (island 2: the flat top).</summary>
+            public System.Action<GameObject, StringBuilder> level;
+            public bool physicsNavMesh;
         }
 
         private class IslandContext
@@ -357,9 +367,10 @@ namespace MistIsles.EditorTools
             NormalizeIslandScale(island, log);
 
             EnsureColliders(island, log);
+            spec.level?.Invoke(island, log);
             Physics.SyncTransforms();
             ctx.area = IslandBounds(island);
-            BakeNavMesh(island, ctx.area, log, spec.navLabel);
+            BakeNavMesh(island, ctx.area, log, spec.navLabel, spec.physicsNavMesh);
             spec.card?.Invoke(card);
 
             // where the player arrives: the landing of the raft that sails here, on low ground that
@@ -489,12 +500,19 @@ namespace MistIsles.EditorTools
             bool keep = KeptPose<IslandGuardian>(parent, out Vector3 keptPos, out Quaternion keptRot);
             ClearChildren(parent);
             Vector3 arena = keep ? keptPos : FindArena(ctx.anchor, ctx.start) ?? ctx.anchor + Vector3.forward * 10f;
+            // on the levelled top: the roomiest spot near its old one, so its charges have space
+            bool moved = false;
+            if (!float.IsNaN(levelledTopY) && OpenSpotNear(arena, 22f, levelledTopY) is Vector3 open)
+            {
+                arena = open;
+                moved = true;
+            }
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(EchoWardenPrefabPath), parent);
             Vector3 face = ctx.anchor - arena;
             face.y = 0f;
             go.transform.SetPositionAndRotation(arena, keep ? keptRot : face.sqrMagnitude > 0.01f ? Quaternion.LookRotation(face) : Quaternion.identity);
             Undo.RegisterCreatedObjectUndo(go, "Echo Warden");
-            ctx.log.AppendLine(keep ? $"  Echo Warden kept where it was placed: {arena}" : $"  Echo Warden arena: {arena}");
+            ctx.log.AppendLine(moved ? $"  Echo Warden arena, on the levelled top: {arena}" : keep ? $"  Echo Warden kept where it was placed: {arena}" : $"  Echo Warden arena: {arena}");
 
             // four echo stones around the arena: lure its charge into them
             Transform stones = Child(ctx.island.transform, "MistIsles_EchoStones");

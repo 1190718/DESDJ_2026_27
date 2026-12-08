@@ -24,8 +24,6 @@ namespace MistIsles.Player
         [SerializeField] private float reach = 1.8f;
         [SerializeField] private float hitRadius = 1.5f;
         [SerializeField] private float hitHeight = 0.9f;
-        [Tooltip("On attack, turn towards the nearest enemy within this distance.")]
-        [SerializeField] private float autoAimRadius = 4.5f;
 
         [Header("Slash effect")]
         [Tooltip("Unlit transparent vertex-colour material for the air slash (built by the setup tool).")]
@@ -82,7 +80,7 @@ namespace MistIsles.Player
         private IEnumerator Attack()
         {
             nextAttack = Time.time + cooldown;
-            FaceNearestEnemy();
+            // the swing goes where the hero is facing: no turning towards the nearest creature
             if (hasAttackParameter)
                 animator.SetTrigger(AttackId);
             AudioManager.Play(Sfx.SwordSwing, transform.position);
@@ -123,30 +121,6 @@ namespace MistIsles.Player
             }
             if (struck)
                 NoiseSystem.Emit(centre, PlayerNoise.Instance != null ? PlayerNoise.Instance.HitRadius : 11f, true, gameObject);
-        }
-
-        private void FaceNearestEnemy()
-        {
-            Health best = null;
-            float bestDist = autoAimRadius;
-            foreach (Collider c in Physics.OverlapSphere(transform.position, autoAimRadius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-            {
-                Health h = c.GetComponentInParent<Health>();
-                if (h == null || h.IsDead || IsSelf(h, c))
-                    continue;
-                float d = Vector3.Distance(transform.position, h.transform.position);
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = h;
-                }
-            }
-            if (best == null)
-                return;
-            Vector3 to = best.transform.position - transform.position;
-            to.y = 0f;
-            if (to.sqrMagnitude > 0.01f)
-                transform.rotation = Quaternion.LookRotation(to);
         }
 
         /// <summary>

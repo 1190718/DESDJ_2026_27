@@ -190,7 +190,7 @@ MonoBehaviour:
   awakenOnStart: 0
   awakenRadius: 0
   turnSpeed: 55
-  maxHealth: 100
+  maxHealth: 250
   phase2At: 0.66
   phase3At: 0.33
   defaultWeaponDamage: 10

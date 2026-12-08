@@ -4,8 +4,9 @@ namespace MistIsles.Rules
 {
     /// <summary>
     /// How loud the player is. Footsteps are a radius that changes every frame (silent when
-    /// still, barely audible crouching, a few metres walking, far when sprinting); landings after
-    /// a fall are short noises.
+    /// still or crouching, a few metres walking, far when sprinting); landings after a fall are
+    /// short noises. Crouching is completely silent: the blind creatures of Whispering Pines (and
+    /// its warden) cannot notice a crouching player at all, only the noise of a sword swing.
     /// Combat noises (swings, hits) are emitted by PlayerCombat through NoiseSystem.
     /// Island rules decide whether creatures care (only Whispering Pines' creatures hunt by sound).
     /// </summary>
@@ -15,8 +16,6 @@ namespace MistIsles.Rules
 
         [Tooltip("Speed (m/s) above which the player counts as sprinting (walk is 2, sprint 5.3).")]
         [SerializeField] private float sprintSpeed = 3.6f;
-        [Tooltip("Footsteps while crouching (Ctrl): sneaking past the blind creatures of Whispering Pines.")]
-        [SerializeField] private float crouchRadius = 1.2f;
         [SerializeField] private float walkRadius = 4f;
         [SerializeField] private float sprintRadius = 13f;
         [Tooltip("A landing after at least this long in the air makes a thud.")]
@@ -33,6 +32,8 @@ namespace MistIsles.Rules
 
         /// <summary>How far the player's footsteps carry right now (metres).</summary>
         public float Radius => radius;
+        /// <summary>Crouching: makes no sound at all, not even up close.</summary>
+        public bool Silent { get; private set; }
         public float SwingRadius => swingRadius;
         public float HitRadius => hitRadius;
 
@@ -56,18 +57,19 @@ namespace MistIsles.Rules
             bool moving = t != null && t.IsMoving;
             bool aboard = MistIsles.World.RaftTravel.PlayerAboard;
             bool crouching = character != null && character.IsCrouching;
-            float target = !moving || aboard ? 0f
-                : crouching ? crouchRadius
+            Silent = crouching && !aboard;
+            float target = !moving || aboard || crouching ? 0f
                 : Mathf.Lerp(walkRadius, sprintRadius, Mathf.InverseLerp(2.2f, sprintSpeed + 1f, speed));
-            // footsteps fade in a little so a single step does not carry like a sprint
-            radius = Mathf.MoveTowards(radius, target, (target > radius ? 30f : 20f) * Time.deltaTime);
+            // footsteps fade in a little so a single step does not carry like a sprint; crouching
+            // silences them at once
+            radius = Silent ? 0f : Mathf.MoveTowards(radius, target, (target > radius ? 30f : 20f) * Time.deltaTime);
 
             bool grounded = controller == null || controller.isGrounded;
             if (!grounded)
                 airTime += Time.deltaTime;
             else
             {
-                if (airTime >= landingAirTime && !aboard)
+                if (airTime >= landingAirTime && !aboard && !Silent)
                     NoiseSystem.Emit(transform.position, landingRadius, true, gameObject);
                 airTime = 0f;
             }

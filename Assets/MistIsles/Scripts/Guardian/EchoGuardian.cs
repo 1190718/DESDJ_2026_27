@@ -4,6 +4,7 @@ using MistIsles.Core;
 using MistIsles.Enemies;
 using MistIsles.Rules;
 using MistIsles.UI;
+using MistIsles.World;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -74,6 +75,7 @@ namespace MistIsles.Guardian
         private static readonly int DieId = Animator.StringToHash("Die");
 
         private NavMeshAgent agent;
+        private NavMeshPath wanderPath;
         private Health health;
         private Animator animator;
         private Renderer[] renderers;
@@ -102,6 +104,8 @@ namespace MistIsles.Guardian
         private void Awake()
         {
             agent = GetComponent<NavMeshAgent>();
+            // it never takes the ladders: it stays on its own ground
+            agent.areaMask &= ~(1 << ClimbSpot.LinkArea);
             health = GetComponent<Health>();
             animator = GetComponentInChildren<Animator>();
             renderers = GetComponentsInChildren<Renderer>(true);
@@ -221,6 +225,9 @@ namespace MistIsles.Guardian
             Transform p = PlayerLocator.Player;
             if (p == null || !PlayerLocator.IsAlive)
                 return;
+            // a crouching player makes no sound at all
+            if (PlayerNoise.Instance != null && PlayerNoise.Instance.Silent)
+                return;
             float d = FlatDistance(p.position);
             float footsteps = PlayerNoise.Instance != null ? PlayerNoise.Instance.Radius * hearingSensitivity : 0f;
             if (d <= Mathf.Max(touchRange, footsteps))
@@ -281,13 +288,38 @@ namespace MistIsles.Guardian
 
             // wander slowly around the arena, head low, listening
             agent.speed = wanderSpeed;
-            if (Time.time >= nextWander && !agent.pathPending && agent.remainingDistance <= agent.stoppingDistance + 0.5f)
+            bool arrived = !agent.pathPending && agent.remainingDistance <= agent.stoppingDistance + 0.5f;
+            // a spot it cannot get to (another terrace) left it pressed against the edge: pick again
+            bool stuck = agent.hasPath && agent.velocity.sqrMagnitude < 0.01f && Time.time >= nextWander + 2f;
+            if (Time.time >= nextWander && (arrived || stuck))
             {
                 nextWander = Time.time + Random.Range(2f, 4f);
-                Vector2 r = Random.insideUnitCircle * wanderRadius;
-                if (NavMesh.SamplePosition(restPosition + new Vector3(r.x, 0f, r.y), out NavMeshHit hit, 3f, NavMesh.AllAreas))
-                    agent.SetDestination(hit.position);
+                if (WanderSpot(out Vector3 spot))
+                    agent.SetDestination(spot);
+                else
+                    agent.ResetPath();
             }
+        }
+
+        /// <summary>A random spot near its resting place that it can walk to (same ground, no ladders).</summary>
+        private bool WanderSpot(out Vector3 spot)
+        {
+            if (wanderPath == null)
+                wanderPath = new NavMeshPath();
+            for (int i = 0; i < 8; i++)
+            {
+                Vector2 r = Random.insideUnitCircle * wanderRadius;
+                if (!NavMesh.SamplePosition(restPosition + new Vector3(r.x, 0f, r.y), out NavMeshHit hit, 2f, agent.areaMask)
+                    || Mathf.Abs(hit.position.y - restPosition.y) > 1.5f)
+                    continue;
+                if (agent.CalculatePath(hit.position, wanderPath) && wanderPath.status == NavMeshPathStatus.PathComplete)
+                {
+                    spot = hit.position;
+                    return true;
+                }
+            }
+            spot = restPosition;
+            return false;
         }
 
         private IEnumerator Swipe()

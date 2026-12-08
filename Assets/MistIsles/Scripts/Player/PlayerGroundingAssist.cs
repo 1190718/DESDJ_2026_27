@@ -78,6 +78,12 @@ namespace MistIsles.Player
             if (tpc != null)
                 tpc.GroundLayers |= (1 << WaterLayer) | 1; // Default + Water
 
+            // footstep sounds and fall damage (kept out of the scene: added here, like the crouch pose)
+            if (GetComponent<PlayerFootsteps>() == null)
+                gameObject.AddComponent<PlayerFootsteps>();
+            if (GetComponent<PlayerFallDamage>() == null)
+                gameObject.AddComponent<PlayerFallDamage>();
+
             // the crouch pose goes on the hero model (the humanoid animator that plays)
             foreach (Animator a in GetComponentsInChildren<Animator>())
                 if (a.isActiveAndEnabled && a.avatar != null && a.avatar.isHuman)

@@ -72,6 +72,8 @@ namespace StarterAssets
         public AudioClip LandingAudioClip;
         public AudioClip[] FootstepAudioClips;
         [Range(0, 1)] public float FootstepAudioVolume = 0.5f;
+        [Tooltip("Set at runtime when another component plays the footsteps (Mist Isles: PlayerFootsteps).")]
+        [HideInInspector] public bool ExternalFootsteps;
 
         [Space(10)]
         [Tooltip("The height the player can jump")]
@@ -534,6 +536,7 @@ namespace StarterAssets
 
         private void OnFootstep(AnimationEvent animationEvent)
         {
+            if (ExternalFootsteps) return;
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
                 if (FootstepAudioClips.Length > 0)
@@ -546,6 +549,7 @@ namespace StarterAssets
 
         private void OnLand(AnimationEvent animationEvent)
         {
+            if (ExternalFootsteps) return;
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
                 AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);

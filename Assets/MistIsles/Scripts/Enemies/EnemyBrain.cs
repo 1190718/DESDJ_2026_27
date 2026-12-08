@@ -222,7 +222,11 @@ namespace MistIsles.Enemies
             // Close to the player the creature turns itself to face them. Left to the NavMeshAgent it
             // would turn towards its own velocity, so a creature nudged backwards (by the player or
             // by avoidance) ended up biting with its back to the player.
-            agent.updateRotation = !FacingPlayerManually(player);
+            bool manual = FacingPlayerManually(player);
+            agent.updateRotation = !manual;
+            // closing in (just outside biting range) the agent no longer turns it: keep turning to the target
+            if (manual && Current == State.Chase && player != null)
+                FaceTowards(HuntsBySound && !SeesPlayerNow() ? lastKnown : player.position);
 
             if (animator.CanPlay())
                 animator.SetFloat(SpeedId, agent.velocity.magnitude / Mathf.Max(0.01f, ChaseSpeed));
