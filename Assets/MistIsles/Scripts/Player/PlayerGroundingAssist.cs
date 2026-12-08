@@ -77,6 +77,15 @@ namespace MistIsles.Player
             controller.slopeLimit = slopeLimit;
             if (tpc != null)
                 tpc.GroundLayers |= (1 << WaterLayer) | 1; // Default + Water
+
+            // the crouch pose goes on the hero model (the humanoid animator that plays)
+            foreach (Animator a in GetComponentsInChildren<Animator>())
+                if (a.isActiveAndEnabled && a.avatar != null && a.avatar.isHuman)
+                {
+                    if (a.GetComponent<PlayerCrouchPose>() == null)
+                        a.gameObject.AddComponent<PlayerCrouchPose>();
+                    break;
+                }
         }
 
         private float Scale => Mathf.Max(0.01f, transform.lossyScale.y);
@@ -85,7 +94,7 @@ namespace MistIsles.Player
 
         private void Update()
         {
-            if (tpc == null || climbing || MistIsles.World.RaftTravel.PlayerAboard)
+            if (tpc == null || climbing || MistIsles.World.RaftTravel.PlayerAboard || MistIsles.World.ClimbSpot.PlayerClimbing)
                 return;
 
             // ---- 1. grounding

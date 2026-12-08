@@ -101,11 +101,11 @@ namespace MistIsles.UI
             menu.interactable = hasMenu;
             UIFactory.Button("Quit", box, "Quit game", QuitGame, new Vector2(0f, 64f));
 
-            RectTransform c = UIFactory.Rect("ControlsPanel", dim, new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), new Vector2(290f, 0f), new Vector2(560f, 420f));
+            RectTransform c = UIFactory.Rect("ControlsPanel", dim, new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), new Vector2(290f, 0f), new Vector2(560f, 480f));
             UIFactory.AddPanel(c, UIFactory.Panel);
             TextMeshProUGUI ct = UIFactory.Text("Text", c,
-                "<b>Move</b>  WASD / left stick\n<b>Sprint</b>  Shift\n<b>Jump</b>  Space\n<b>Look</b>  Mouse / right stick\n" +
-                "<b>Attack</b>  Left click / F / West button\n<b>Interact</b>  E / North button\n<b>Shop</b>  B\n<b>Pause</b>  Esc / Start",
+                "<b>Move</b>  WASD / left stick\n<b>Sprint</b>  Shift\n<b>Crouch (quiet)</b>  Hold Ctrl / click left stick\n<b>Jump</b>  Space\n<b>Look</b>  Mouse / right stick\n" +
+                "<b>Attack</b>  Left click / F / West button\n<b>Interact, ladders, raft</b>  E / North button\n<b>Shop</b>  B\n<b>Pause</b>  Esc / Start",
                 26, TextAlignmentOptions.TopLeft, UIFactory.Ink);
             ct.margin = new Vector4(30, 30, 30, 30);
             controls = c.gameObject;

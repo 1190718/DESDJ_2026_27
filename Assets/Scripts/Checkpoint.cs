@@ -56,6 +56,7 @@ public class Checkpoint : MonoBehaviour
     public int WrongAnswerDamage => wrongAnswerDamage;
     public bool AmbushOnWrongAnswer => ambushOnWrongAnswer;
     public bool IsSealed => sealedByIsland;
+    public bool IsCompleted => completed;
 
     public bool IsRuleBuilder =>
         ruleSubjects != null && ruleSubjects.Length > 0 &&

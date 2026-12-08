@@ -198,6 +198,22 @@ namespace MistIsles.EditorTools
             var log = new StringBuilder("[Mist Isles] All islands:\n");
             BuildAssets();
             SpreadIslands(log);
+            // resized islands: undo the stretch on gameplay objects, then bake every island's NavMesh
+            // first, so the rafts' landings are found on the islands as they are now
+            foreach (string n in new[] { "Island_01", "Island_02", "Island_03" })
+                NormalizeIslandScale(GameObject.Find(n), log);
+            NetworkLandings.Clear();
+            IslandNets.Clear();
+            foreach (var (n, label, from) in new[] { ("Island_02", "WhisperingPines", "Island_01"), ("Island_03", "DrownedIsle", "Island_02") })
+                if (GameObject.Find(n) is GameObject isl)
+                {
+                    EnsureColliders(isl, log);
+                    Physics.SyncTransforms();
+                    Bounds b = IslandBounds(isl);
+                    BakeNavMesh(isl, b, log, label);
+                    // ladders between its cliff terraces and the landing, before the rafts that sail there are set up
+                    BuildIslandNetwork(isl, b, RaftApproach(GameObject.Find(from), isl), log);
+                }
             Debug.Log(log.ToString());
             SetUpStillShore();
             SetUpWhisperingPines();
@@ -235,13 +251,12 @@ namespace MistIsles.EditorTools
             var slime = AssetDatabase.LoadAssetAtPath<GameObject>(SlimePrefabPath);
             var turtle = AssetDatabase.LoadAssetAtPath<GameObject>(TurtlePrefabPath);
             var crab = AssetDatabase.LoadAssetAtPath<GameObject>(CrabPrefabPath);
-            spec.camps = new[]
-            {
-                ("Pine Hollow", new[] { slime, slime, turtle }),
-                ("Fallen Log", new[] { turtle, crab, slime }),
-                ("Mossy Stones", new[] { slime, turtle, crab }),
-                ("Owl Rock", new[] { crab, slime, turtle }),
-            };
+            spec.camps = Camps(
+                new[] { "Pine Hollow", "Fallen Log", "Mossy Stones", "Owl Rock", "Cedar Ridge", "Fern Gully",
+                        "Needle Path", "Resin Falls", "Hushed Glade", "Echo Ledge", "Wolf Den", "Bramble Rise",
+                        "Cone Hill", "Silent Brook", "Lichen Steps", "Fog Clearing", "Root Cave", "High Pines" },
+                new[] { slime, slime, turtle }, new[] { turtle, crab, slime }, new[] { slime, turtle, crab },
+                new[] { crab, slime, turtle, slime }, new[] { turtle, slime, crab }, new[] { slime, crab, turtle, crab });
             spec.ambush = new[] { turtle, slime, crab, slime };
             spec.card = card => SetUpRuleCard(card,
                 "The cartographer's card asks:\nWhat hidden rule governs Whispering Pines?",
@@ -278,13 +293,11 @@ namespace MistIsles.EditorTools
             var slime = AssetDatabase.LoadAssetAtPath<GameObject>(SlimePrefabPath);
             var turtle = AssetDatabase.LoadAssetAtPath<GameObject>(TurtlePrefabPath);
             var crab = AssetDatabase.LoadAssetAtPath<GameObject>(CrabPrefabPath);
-            spec.camps = new[]
-            {
-                ("Tide Flats", new[] { crab, crab, slime, turtle }),
-                ("Sunken Hut", new[] { turtle, slime, turtle, crab }),
-                ("Kelp Rocks", new[] { slime, crab, turtle, slime }),
-                ("Old Wreck", new[] { turtle, crab, slime, crab }),
-            };
+            spec.camps = Camps(
+                new[] { "Tide Flats", "Sunken Hut", "Kelp Rocks", "Old Wreck", "Barnacle Cove", "Drift Reef",
+                        "Mud Banks", "Cactus Rise", "Sandbar", "Bone Dunes", "Wet Caves", "Broken Mast" },
+                new[] { crab, crab, slime, turtle }, new[] { turtle, slime, turtle, crab },
+                new[] { slime, crab, turtle, slime }, new[] { turtle, crab, slime, crab });
             spec.ambush = new[] { turtle, crab, turtle, slime };
             spec.card = card => SetUpRuleCard(card,
                 "The cartographer's card asks:\nWhat hidden rule governs Drowned Isle?",
@@ -332,7 +345,7 @@ namespace MistIsles.EditorTools
         private static void SetUpIsland(IslandSpec spec)
         {
             GameObject island = GameObject.Find(spec.objectName);
-            GameObject player = GameObject.FindGameObjectWithTag("Player");
+            GameObject player = FindPlayer();
             Checkpoint card = island != null ? island.GetComponentInChildren<Checkpoint>(true) : null;
             if (island == null || player == null || card == null)
             {
@@ -341,6 +354,7 @@ namespace MistIsles.EditorTools
             }
             var log = new StringBuilder($"[Mist Isles] {spec.displayName} setup:\n");
             var ctx = new IslandContext { island = island, log = log, waterY = WaterLevel() };
+            NormalizeIslandScale(island, log);
 
             EnsureColliders(island, log);
             Physics.SyncTransforms();
@@ -348,9 +362,21 @@ namespace MistIsles.EditorTools
             BakeNavMesh(island, ctx.area, log, spec.navLabel);
             spec.card?.Invoke(card);
 
-            // where the player arrives: the landing of the raft that sails here
+            // where the player arrives: the landing of the raft that sails here, on low ground that
+            // the ladders join to the rest of the island
             GameObject previous = GameObject.Find(spec.previousObject);
             Transform landing = previous != null ? previous.transform.Find(spec.arrivalLanding) : null;
+            Vector3? networkLanding = BuildIslandNetwork(island, ctx.area, RaftApproach(previous, island), log);
+            if (landing != null && networkLanding != null
+                && !(landing.position.y - ctx.waterY <= 3f && OnNetwork(landing.position, networkLanding.Value)))
+            {
+                Undo.RecordObject(landing, "Landing");
+                landing.position = networkLanding.Value;
+                Vector3 inland = Flat(card.transform.position - landing.position);
+                if (inland.sqrMagnitude > 0.01f)
+                    landing.rotation = Quaternion.LookRotation(inland.normalized);
+                log.AppendLine($"  Raft landing moved to {landing.position}: low ground joined to the rest of the island.");
+            }
             Vector3 cardPoint = NearestNavMeshPoint(card.transform.position, 40f) ?? card.transform.position;
             ctx.start = landing != null ? NearestNavMeshPoint(landing.position, 8f) ?? landing.position : cardPoint;
             ctx.anchor = cardPoint;
@@ -359,6 +385,10 @@ namespace MistIsles.EditorTools
 
             ClearChildren(Child(island.transform, "MistIsles_Enemies"));
             ctx.walkable = WalkablePoints(ctx.area, ctx.start, log);
+
+            // the card must float over ground the player can reach (resizing the island lifted it into the sky)
+            if (PlaceCardWithinReach(card, ctx, log))
+                ctx.anchor = NearestNavMeshPoint(card.transform.position, 40f) ?? ctx.anchor;
 
             (IslandGuardian guardian, Vector3 arena) = spec.guardian(ctx);
             ctx.arena = arena;
@@ -373,12 +403,12 @@ namespace MistIsles.EditorTools
             var taken = new List<Vector3> { ctx.start, ctx.anchor, ctx.arena };
             Transform campsRoot = Child(island.transform, "MistIsles_Camps");
             ClearChildren(campsRoot);
+            // camps and the fragment only on dry land: the NavMesh runs on under the sea on the beaches
+            List<Vector3> land = ctx.walkable.Where(p => p.y >= ctx.waterY + 0.35f).ToList();
             int camps = 0;
             foreach (var (campName, mobs) in spec.camps)
             {
-                if (camps == 3 && ctx.walkable.Count < 500)
-                    break;
-                Vector3? spot = FarthestFrom(ctx.walkable, taken, camps < 3 ? spec.campSpacing : 10f);
+                Vector3? spot = FarthestFrom(land, taken, spec.campSpacing);
                 if (spot == null)
                     break;
                 taken.Add(spot.Value);
@@ -396,7 +426,7 @@ namespace MistIsles.EditorTools
             Transform hiddenRoot = Child(island.transform, "MistIsles_HiddenFragment");
             ClearChildren(hiddenRoot);
             int hidden = 0;
-            Vector3? hiddenSpot = FarthestFrom(ctx.walkable, taken, 4f);
+            Vector3? hiddenSpot = FarthestFrom(land, taken, 4f);
             if (hiddenSpot != null)
             {
                 var frag = (GameObject)PrefabUtility.InstantiatePrefab(fragmentPrefab, hiddenRoot);
@@ -532,7 +562,8 @@ namespace MistIsles.EditorTools
             Transform parent = Child(ctx.island.transform, "MistIsles_Guardian");
             KrakenGuardian existing = parent.GetComponentInChildren<KrakenGuardian>(true);
             Transform zonesRoot = ctx.island.transform.Find("MistIsles_ShallowWater");
-            if (existing != null && zonesRoot != null && zonesRoot.childCount > 0)
+            Physics.SyncTransforms();
+            if (existing != null && zonesRoot != null && zonesRoot.childCount > 0 && KrakenSpotClear(existing.transform.position))
             {
                 // already placed (and maybe moved by hand): keep the kraken and its shallow water
                 Vector3 k = existing.transform.position;
@@ -544,7 +575,6 @@ namespace MistIsles.EditorTools
                 ctx.log.AppendLine($"  Kraken kept where it was placed: {k}.");
                 return (existing, NearestNavMeshPoint(ctx.coastPoint - ctx.coastDirection * 5f, 4f) ?? ctx.coastPoint);
             }
-            ClearChildren(parent);
 
             // pick the coast for the fight: low, away from the other islands and from the landing
             Vector3 centre = ctx.anchor;
@@ -552,8 +582,11 @@ namespace MistIsles.EditorTools
             foreach (string n in new[] { "Island_01", "Island_02" })
                 if (GameObject.Find(n) is GameObject o)
                     others.Add(RawIslandBounds(o).center);
-            float bestScore = float.MinValue;
+            float bestScore = float.MinValue, bestOffshore = 9f;
             Vector3 bestShore = centre, bestDir = Vector3.forward;
+            if (existing != null)
+                ctx.log.AppendLine($"  The kraken at {existing.transform.position} would rise inside rock: choosing a new spot.");
+            ClearChildren(parent);
             for (int i = 0; i < 24; i++)
             {
                 float a = i * 15f * Mathf.Deg2Rad;
@@ -569,13 +602,24 @@ namespace MistIsles.EditorTools
                     to.y = 0f;
                     away -= Vector3.Dot(to.normalized, dir);
                 }
+                // the kraken rises out of the water: the first spot offshore with no rock around it
+                float offshore = -1f;
+                for (float d = 6f; d <= 24f; d += 1f)
+                    if (KrakenSpotClear(new Vector3(shore.Value.x, ctx.waterY, shore.Value.z) + dir * d))
+                    {
+                        offshore = d;
+                        break;
+                    }
+                if (offshore < 0f)
+                    continue;
                 float fromStart = Mathf.Min(40f, Flat(shore.Value - ctx.start).magnitude);
-                float score = -height * 2f + away * 6f + fromStart / 4f;
+                float score = -height * 2f + away * 6f + fromStart / 4f - offshore * 0.8f;
                 if (score > bestScore)
                 {
                     bestScore = score;
                     bestShore = shore.Value;
                     bestDir = dir;
+                    bestOffshore = offshore;
                 }
             }
             ctx.coastPoint = bestShore;
@@ -584,7 +628,7 @@ namespace MistIsles.EditorTools
             var go = new GameObject("KrakenGuardian");
             Undo.RegisterCreatedObjectUndo(go, "Kraken guardian");
             go.transform.SetParent(parent, false);
-            go.transform.SetPositionAndRotation(new Vector3(bestShore.x, ctx.waterY, bestShore.z) + bestDir * 9f, Quaternion.LookRotation(-bestDir));
+            go.transform.SetPositionAndRotation(new Vector3(bestShore.x, ctx.waterY, bestShore.z) + bestDir * bestOffshore, Quaternion.LookRotation(-bestDir));
             KrakenGuardian kraken = go.AddComponent<KrakenGuardian>();
             kraken.Configure(AssetDatabase.LoadAssetAtPath<GameObject>(KrakenPrefabPath));
             ctx.log.AppendLine($"  Kraken waits offshore at {go.transform.position}, facing the beach at {bestShore}.");
@@ -596,10 +640,10 @@ namespace MistIsles.EditorTools
             Undo.RegisterCreatedObjectUndo(strip, "Shallow water");
             strip.layer = IgnoreRaycastLayer;
             strip.transform.SetParent(zones, false);
-            strip.transform.SetPositionAndRotation(new Vector3(bestShore.x, ctx.waterY, bestShore.z) + bestDir * 2.5f, Quaternion.LookRotation(bestDir));
+            strip.transform.SetPositionAndRotation(new Vector3(bestShore.x, ctx.waterY, bestShore.z) + bestDir * (bestOffshore * 0.45f), Quaternion.LookRotation(bestDir));
             BoxCollider box = strip.AddComponent<BoxCollider>();
             box.isTrigger = true;
-            box.size = new Vector3(18f, 2f, 5f);
+            box.size = new Vector3(18f, 2f, Mathf.Max(5f, bestOffshore * 0.8f));
             strip.AddComponent<KrakenWaterZone>();
 
             Vector3 arena = NearestNavMeshPoint(bestShore - bestDir * 5f, 4f) ?? bestShore;
@@ -754,6 +798,119 @@ namespace MistIsles.EditorTools
 
         // ================================================================== helpers
 
+        /// <summary>No solid scenery (rock, cliff) where the kraken's body rises out of the water.</summary>
+        private static bool KrakenSpotClear(Vector3 p)
+        {
+            const float radius = 3.5f;
+            foreach (Collider c in Physics.OverlapCapsule(p + Vector3.up * (radius - 0.5f), p + Vector3.up * 8f, radius,
+                                                          ~((1 << WaterLayer) | (1 << IgnoreRaycastLayer)), QueryTriggerInteraction.Ignore))
+            {
+                if (c.gameObject.name == "Ocean" || UnderMistIsles(c.transform) || c.CompareTag("Player"))
+                    continue;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Islands resized by scaling their root (Island_02 2.5 x 2 x 1.9 for example) also stretch
+        /// everything the setup put under them: mobs, guardians, rafts, puddles, the kraken, and the
+        /// NavMesh no longer matches. This moves the scale onto a "Scenery" child that holds the
+        /// island's own models (so the island looks exactly the same), and gives the root scale 1
+        /// again. The gameplay objects keep their positions and get their normal size back.
+        /// </summary>
+        private static void NormalizeIslandScale(GameObject island, StringBuilder log)
+        {
+            if (island == null)
+                return;
+            Transform root = island.transform;
+            Vector3 s = root.localScale;
+            if ((s - Vector3.one).sqrMagnitude < 0.0001f)
+                return;
+
+            // where the gameplay objects are now (containers and their direct children)
+            var poses = new List<(Transform t, Vector3 p, Quaternion r)>();
+            foreach (Transform c in root)
+            {
+                if (c.name.StartsWith("MistIsles"))
+                {
+                    poses.Add((c, c.position, c.rotation));
+                    foreach (Transform cc in c)
+                        poses.Add((cc, cc.position, cc.rotation));
+                }
+                else if (c.GetComponent<Checkpoint>() != null)
+                    poses.Add((c, c.position, c.rotation));
+            }
+
+            Transform scenery = root.Find("Scenery");
+            if (scenery == null)
+            {
+                var go = new GameObject("Scenery");
+                Undo.RegisterCreatedObjectUndo(go, "Scenery");
+                scenery = go.transform;
+                scenery.SetParent(root, false);
+            }
+            var models = new List<Transform>();
+            foreach (Transform c in root)
+                if (c != scenery && !c.name.StartsWith("MistIsles") && c.GetComponent<Checkpoint>() == null)
+                    models.Add(c);
+            foreach (Transform c in models)
+                Undo.SetTransformParent(c, scenery, "Scenery");
+
+            Undo.RecordObject(root, "Normalize island scale");
+            Undo.RecordObject(scenery, "Normalize island scale");
+            scenery.localPosition = Vector3.Scale(scenery.localPosition, s);
+            scenery.localScale = Vector3.Scale(scenery.localScale, s);
+            root.localScale = Vector3.one;
+
+            foreach (var (t, p, r) in poses)
+            {
+                Undo.RecordObject(t, "Normalize island scale");
+                t.SetPositionAndRotation(p, r);
+            }
+            Physics.SyncTransforms();
+            log.AppendLine($"  {island.name}: its scale {s} now sits on '{island.name}/Scenery' ({models.Count} models), so mobs, guardian, raft and NavMesh are not stretched. The island looks the same.");
+            EditorSceneManager.MarkSceneDirty(island.scene);
+        }
+
+        /// <summary>
+        /// Where the raft from <paramref name="fromCentre"/> lands on an island: the coast of its
+        /// NavMesh facing that way (low ground preferred). Falls back to the physics search.
+        /// </summary>
+        private static Vector3? FindLandingOnCoast(GameObject island, Vector3 fromCentre)
+        {
+            if (island == null)
+                return null;
+            Bounds b = RawIslandBounds(island);
+            Vector3? centre = NearestNavMeshPoint(b.center, Mathf.Max(b.extents.x, b.extents.z));
+            if (centre == null || IslandController.At(centre.Value) == null && !b.Contains(centre.Value))
+                return null;
+            Vector3 toward = Flat(fromCentre - centre.Value);
+            if (toward.sqrMagnitude < 0.01f)
+                return null;
+            toward.Normalize();
+            float waterY = WaterLevel();
+            Vector3? best = null;
+            float bestScore = float.MinValue;
+            for (int a = -60; a <= 60; a += 10)
+            {
+                Vector3 dir = Quaternion.Euler(0f, a, 0f) * toward;
+                Vector3? shore = CoastAlong(centre.Value, dir);
+                if (shore == null || !b.Contains(new Vector3(shore.Value.x, b.center.y, shore.Value.z)))
+                    continue;
+                float height = shore.Value.y - waterY;
+                if (height < -0.5f)
+                    continue;
+                float score = -Mathf.Abs(a) * 0.08f - Mathf.Max(0f, height - 1f) * 2f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = shore.Value + Vector3.up * 0.2f;
+                }
+            }
+            return best;
+        }
+
         private static Bounds RawIslandBounds(GameObject island)
         {
             var b = new Bounds(island.transform.position, Vector3.one);
@@ -805,6 +962,84 @@ namespace MistIsles.EditorTools
                     break;
             }
             return shore;
+        }
+
+        /// <summary>
+        /// Keeps the card where it is if its trigger reaches down to ground the player can walk to
+        /// from the landing. Otherwise it goes over the highest reachable spot near where it was (the
+        /// top of the island), floating as high as its trigger still touches the ground.
+        /// Returns true if it moved.
+        /// </summary>
+        private static bool PlaceCardWithinReach(Checkpoint card, IslandContext ctx, StringBuilder log)
+        {
+            Transform t = card.transform;
+            BoxCollider box = card.GetComponent<BoxCollider>();
+            float half = box != null ? box.size.y * 0.5f * Mathf.Abs(t.lossyScale.y) : 1f;
+            float hover = Mathf.Clamp(half - 1f, 1.5f, 5f);
+            Vector3 p = t.position;
+            if (TopGround(p, out Vector3 ground))
+            {
+                bool touches = p.y - half <= ground.y + 1f && p.y >= ground.y + 0.5f;
+                Vector3? nav = NearestNavMeshPoint(ground, 2.5f);
+                if (touches && nav != null && Reachable(ctx.start, nav.Value))
+                    return false;
+            }
+
+            Vector3? best = null;
+            float bestScore = float.MinValue;
+            foreach (Vector3 w in ctx.walkable)
+            {
+                if (!NavMesh.FindClosestEdge(w, out NavMeshHit edge, NavMesh.AllAreas) || edge.distance < 1f)
+                    continue;
+                if (Physics.Raycast(w + Vector3.up * 0.5f, Vector3.up, hover + 2f, SolidMask, QueryTriggerInteraction.Ignore))
+                    continue; // under a rock or a tree
+                // the highest spot near where the card was; farther ones only if nothing near is free
+                float score = w.y - Mathf.Max(0f, Flat(w - p).magnitude - 45f) * 2f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = w;
+                }
+            }
+            if (best == null)
+            {
+                log.AppendLine($"  WARNING: the card at {p} is out of reach and no free spot was found for it. Move '{card.name}' by hand.");
+                return false;
+            }
+            Undo.RecordObject(t, "Card within reach");
+            t.position = best.Value + Vector3.up * hover;
+            log.AppendLine($"  Card '{card.name}' was out of reach at {p}; moved over the top of the island at {best.Value} ({hover:0.0} m above the ground).");
+            return true;
+        }
+
+        /// <summary>The highest solid ground at this spot (not the sea, triggers or tool-made objects).</summary>
+        private static bool TopGround(Vector3 p, out Vector3 ground)
+        {
+            ground = default;
+            foreach (RaycastHit h in Physics.RaycastAll(new Vector3(p.x, p.y + 80f, p.z), Vector3.down, 200f, SolidMask, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            {
+                if (h.collider.gameObject.name == "Ocean" || UnderMistIsles(h.collider.transform) || h.collider.GetComponentInParent<Checkpoint>() != null)
+                    continue;
+                ground = h.point;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Where the raft to <paramref name="island"/> starts: the previous island's raft, else that island.</summary>
+        private static Vector3 RaftApproach(GameObject previous, GameObject island)
+        {
+            Transform raft = previous != null ? previous.transform.Find("MistIsles_Raft/Visual") : null;
+            if (raft != null)
+                return raft.position;
+            return previous != null ? previous.transform.position : island.transform.position + Vector3.forward * 100f;
+        }
+
+        /// <summary>The PlayerArmature (the "Player" object with the CharacterController, not a tagged model under it).</summary>
+        private static GameObject FindPlayer()
+        {
+            Transform t = PlayerLocator.Find();
+            return t != null ? t.gameObject : null;
         }
 
         private static float WaterLevel()

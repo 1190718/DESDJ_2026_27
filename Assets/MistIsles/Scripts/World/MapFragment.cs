@@ -54,9 +54,12 @@ namespace MistIsles.World
         private void Collect()
         {
             collected = true;
-            IslandController island = IslandController.PlayerIsland;
+            // The fragment counts for the island it belongs to. Crediting "the island the player is
+            // on" went wrong when island areas overlap or are out of date (islands moved/resized),
+            // so a fragment could count for another island: the 3rd fragment showed 2/3.
+            IslandController island = GetComponentInParent<IslandController>();
             if (island == null)
-                island = GetComponentInParent<IslandController>();
+                island = IslandController.PlayerIsland;
             AudioManager.Play(Sfx.QuizCorrect);
             if (island != null)
                 island.AddFragment();
