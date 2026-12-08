@@ -246,6 +246,10 @@ namespace MistIsles.EditorTools
             model.name = "Model";
             model.transform.SetParent(parent, false);
             model.transform.localScale = Vector3.one * scale;
+            // the Mist Crab and the Shore Guardian were exported facing -Z: turn them round so
+            // their claws point where the creature walks and attacks (transform.forward)
+            if (fbxPath == CrabFbx || fbxPath == GuardianFbx)
+                model.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             Animator anim = model.GetComponent<Animator>();
             if (anim == null)
                 anim = model.AddComponent<Animator>();
@@ -956,7 +960,6 @@ namespace MistIsles.EditorTools
             SetField(combat, "damage", 10);
             SetField(combat, "reach", 1.8f);
             SetField(combat, "hitRadius", 1.5f);
-            SetField(combat, "autoAimRadius", 4.5f);
             GetOrAdd<PlayerRespawn>(player);
             if (player.GetComponent<StarterAssets.StarterAssetsInputs>() != null)
                 GetOrAdd<PlayerInputBlocker>(player);
@@ -1091,16 +1094,38 @@ namespace MistIsles.EditorTools
             return b;
         }
 
-        private static NavMeshSurface BakeNavMesh(GameObject island, Bounds area, StringBuilder log, string label = "StillShore")
+        /// <param name="physicsColliders">
+        /// Bake from what the player actually walks on (colliders) instead of what is drawn. Drawn
+        /// meshes include the grass and flowers, which the player walks through but which left the
+        /// creatures (and the Echo Warden) no ground in every flower field. Triggers and creatures'
+        /// own colliders are left out of that bake.
+        /// </param>
+        private static NavMeshSurface BakeNavMesh(GameObject island, Bounds area, StringBuilder log, string label = "StillShore", bool physicsColliders = false)
         {
             NavMeshSurface surface = GetOrAdd<NavMeshSurface>(island);
             Undo.RecordObject(surface, "NavMesh");
             surface.collectObjects = CollectObjects.Volume;
             surface.center = island.transform.InverseTransformPoint(area.center);
             surface.size = area.size;
-            surface.useGeometry = NavMeshCollectGeometry.RenderMeshes;
+            surface.useGeometry = physicsColliders ? NavMeshCollectGeometry.PhysicsColliders : NavMeshCollectGeometry.RenderMeshes;
             surface.layerMask = ~((1 << WaterLayer) | (1 << IgnoreRaycastLayer) | (1 << UILayer));
-            surface.BuildNavMesh();
+            var off = new List<Collider>();
+            if (physicsColliders)
+                foreach (Collider c in Object.FindObjectsByType<Collider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                    if (c.enabled && (c.isTrigger || c is CharacterController || c.GetComponentInParent<Health>() != null || c.GetComponentInParent<NavMeshAgent>() != null))
+                    {
+                        c.enabled = false;
+                        off.Add(c);
+                    }
+            try
+            {
+                surface.BuildNavMesh();
+            }
+            finally
+            {
+                foreach (Collider c in off)
+                    c.enabled = true;
+            }
 
             // Save the baked data as an asset next to the scene so it persists.
             string scenePath = island.scene.path;
@@ -1167,6 +1192,9 @@ namespace MistIsles.EditorTools
             if (raftModel != null)
             {
                 visual = (GameObject)PrefabUtility.InstantiatePrefab(raftModel, raftRoot);
+                // the raft moves: static batching would freeze its mesh in place in a build
+                foreach (Transform t in visual.GetComponentsInChildren<Transform>(true))
+                    GameObjectUtility.SetStaticEditorFlags(t.gameObject, 0);
             }
             else
             {

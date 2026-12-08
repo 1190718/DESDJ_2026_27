@@ -14,6 +14,7 @@ namespace MistIsles.Core
         public const string Menu = "menu";
         public const string Shop = "shop";
         public const string EndCard = "endcard";
+        public const string Map = "map";
 
         private static readonly HashSet<string> Reasons = new HashSet<string>();
 

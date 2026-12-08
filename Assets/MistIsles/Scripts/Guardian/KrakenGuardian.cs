@@ -1,3 +1,4 @@
+using System.Collections;
 using MistIsles.Bosses.Kraken;
 using MistIsles.Core;
 using MistIsles.Player;
@@ -95,6 +96,8 @@ namespace MistIsles.Guardian
             boss.onWeakPointHit.AddListener(() => AudioManager.Play(Sfx.HitFlesh, boss.transform.position, 0.05f, 1.3f));
             boss.onSlamImpact.AddListener(at => AudioManager.Play(Sfx.GuardianSlam, at, 0.05f, 0.8f));
             boss.onRoar.AddListener(() => AudioManager.Play(Sfx.GuardianRoar, boss.transform.position, 0f));
+            // asleep it does not exist: nothing of it shows under the sand or the water until the fight
+            go.SetActive(false);
         }
 
         /// <summary>
@@ -151,16 +154,28 @@ namespace MistIsles.Guardian
             if (boss == null || awake || defeated)
                 return;
             awake = true;
-            boss.Awaken();
+            StartCoroutine(Rise());
             AudioManager.PlayMusic(MusicTrack.Guardian);
             GameHUD.ShowBoss(displayName, bar, () => boss != null && boss.State == KrakenState.Stunned);
             GameHUD.Toast("The sea boils. Something huge rises from the deep!", GameHUD.Danger, 3.5f);
+        }
+
+        /// <summary>Shows the kraken and wakes it a frame later, once its Start has put it in the hidden pose.</summary>
+        private IEnumerator Rise()
+        {
+            if (boss == null)
+                yield break;
+            boss.gameObject.SetActive(true);
+            yield return null;
+            if (boss != null && awake && !defeated)
+                boss.Awaken();
         }
 
         public override void ResetToDormant()
         {
             if (defeated)
                 return;
+            StopAllCoroutines();
             if (boss != null)
             {
                 Destroy(boss.gameObject);

@@ -38,7 +38,7 @@ namespace MistIsles.Bosses.Kraken
         public float turnSpeed = 55f;
 
         [Header("Health")]
-        public int maxHealth = 100;
+        public int maxHealth = 250;
         [Range(0f, 1f)] public float phase2At = 0.66f;
         [Range(0f, 1f)] public float phase3At = 0.33f;
         [Tooltip("Damage applied when the weak point is hit by a collider tagged as the weapon tag (see KrakenWeakPoint).")]

@@ -42,6 +42,8 @@ namespace MistIsles.UI
                 Close();
             else if (ShopUI.Instance != null && ShopUI.Instance.IsOpen)
                 ShopUI.Instance.Close();
+            else if (Minimap.Instance != null && Minimap.Instance.FullMapOpen)
+                Minimap.Instance.CloseFullMap();
             else if (!GamePause.Has(GamePause.Quiz) && !GamePause.Has(GamePause.EndCard))
                 Open();
         }
@@ -104,8 +106,8 @@ namespace MistIsles.UI
             RectTransform c = UIFactory.Rect("ControlsPanel", dim, new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), new Vector2(290f, 0f), new Vector2(560f, 480f));
             UIFactory.AddPanel(c, UIFactory.Panel);
             TextMeshProUGUI ct = UIFactory.Text("Text", c,
-                "<b>Move</b>  WASD / left stick\n<b>Sprint</b>  Shift\n<b>Crouch (quiet)</b>  Hold Ctrl / click left stick\n<b>Jump</b>  Space\n<b>Look</b>  Mouse / right stick\n" +
-                "<b>Attack</b>  Left click / F / West button\n<b>Interact, ladders, raft</b>  E / North button\n<b>Shop</b>  B\n<b>Pause</b>  Esc / Start",
+                "<b>Move</b>  WASD / left stick\n<b>Sprint</b>  Shift\n<b>Crouch (silent)</b>  Hold Ctrl / click left stick\n<b>Jump</b>  Space\n<b>Look</b>  Mouse / right stick\n" +
+                "<b>Attack</b>  Left click / F / West button\n<b>Interact, ladders, raft</b>  E / North button\n<b>Map</b>  M / D-pad up (drag, wheel to zoom)\n<b>Shop</b>  B\n<b>Pause</b>  Esc / Start",
                 26, TextAlignmentOptions.TopLeft, UIFactory.Ink);
             ct.margin = new Vector4(30, 30, 30, 30);
             controls = c.gameObject;

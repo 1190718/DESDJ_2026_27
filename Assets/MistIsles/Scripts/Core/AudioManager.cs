@@ -98,6 +98,9 @@ namespace MistIsles.Core
             return s;
         }
 
+        /// <summary>Volume of the sound effects (0..1), for components that play their own clips.</summary>
+        public static float EffectsVolume => Instance != null ? Instance.effectsVolume : 0.9f;
+
         /// <summary>Plays an effect. With a position it is 3D, otherwise it plays as UI sound.</summary>
         public static void Play(Sfx id, Vector3? at = null, float pitchJitter = 0.06f, float volumeScale = 1f)
         {

@@ -25,8 +25,10 @@ namespace MistIsles.UI
     /// switched off just for that camera, and the mist banks (Ignore Raycast layer) are left out.
     /// The frame is a bevelled stone ring with iron studs and a stone badge for north, drawn into
     /// textures when the game starts (no image files).
+    ///
+    /// M opens the full map (Minimap.FullMap.cs): north up, drag to move it, mouse wheel to zoom.
     /// </summary>
-    public class Minimap : MonoBehaviour
+    public partial class Minimap : MonoBehaviour
     {
         [Tooltip("Diameter of the map on a 1920x1080 screen.")]
         [SerializeField] private float diameter = 250f;
@@ -46,14 +48,27 @@ namespace MistIsles.UI
         private static readonly Color LadderColor = new Color(0.62f, 0.43f, 0.24f);
         private static readonly Color FragmentColor = new Color(0.98f, 0.92f, 0.72f);
 
-        private RectTransform frame, markers, arrow, northLabel;
+        private RectTransform frame, arrow, northLabel;
         private Camera mapCamera;
         private RenderTexture texture;
         private bool savedFog;
         private float radiusPx;
 
-        private readonly List<Image> pool = new List<Image>();
-        private int used;
+        /// <summary>Where markers go and how the world maps onto it (the round minimap or the full map).</summary>
+        private sealed class View
+        {
+            public RectTransform parent;
+            public readonly List<Image> pool = new List<Image>();
+            public int used;
+            public Vector3 centre;
+            public Quaternion toMap = Quaternion.identity;
+            public float pxPerMetre = 1f;
+            public bool round;
+            public float radius;
+            public Vector2 half;
+        }
+
+        private readonly View mini = new View { round = true };
         private float nextScan;
         private readonly List<(EnemyBrain brain, Health health)> enemies = new List<(EnemyBrain, Health)>();
         private readonly List<(MobCamp camp, IslandController island)> camps = new List<(MobCamp, IslandController)>();
@@ -92,7 +107,8 @@ namespace MistIsles.UI
             RectTransform shade = UIFactory.Stretch("Shade", maskRt);
             AddImage(shade, ring, new Color(0f, 0.03f, 0.06f, 0.45f));
 
-            markers = UIFactory.Stretch("Markers", maskRt);
+            mini.parent = UIFactory.Stretch("Markers", maskRt);
+            mini.radius = radiusPx;
 
             arrow = UIFactory.Rect("Player", maskRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(26f, 26f));
             RectTransform arrowShadow = UIFactory.Rect("Shadow", arrow, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -1f), new Vector2(32f, 32f));
@@ -119,6 +135,7 @@ namespace MistIsles.UI
             n.outlineColor = new Color32(20, 20, 22, 255);
 
             BuildCamera();
+            BuildFullMap();
         }
 
         private static Image AddImage(RectTransform rt, Sprite sprite, Color color)
@@ -174,6 +191,7 @@ namespace MistIsles.UI
         {
             if (texture != null)
                 texture.Release();
+            ReleaseFullMap();
         }
 
         // the island's mist is fog: none on the map
@@ -200,6 +218,13 @@ namespace MistIsles.UI
             Transform player = PlayerLocator.Player;
             Camera main = Camera.main;
             bool show = player != null && main != null;
+            if (show && fullOpen)
+            {
+                if (frame.gameObject.activeSelf)
+                    frame.gameObject.SetActive(false);
+                DrawFullMap(player);
+                return;
+            }
             if (frame.gameObject.activeSelf != show)
                 frame.gameObject.SetActive(show);
             if (mapCamera != null)
@@ -214,44 +239,53 @@ namespace MistIsles.UI
             Vector3 north = Quaternion.Euler(0f, -camYaw, 0f) * Vector3.forward;
             northLabel.anchoredPosition = new Vector2(north.x, north.z) * (radiusPx + 6f);
 
-            if (Time.unscaledTime >= nextScan)
-            {
-                nextScan = Time.unscaledTime + 0.5f;
-                Scan();
-            }
+            ScanNow();
+            mini.centre = centre;
+            mini.toMap = Quaternion.Euler(0f, -camYaw, 0f);
+            mini.pxPerMetre = radiusPx / range;
+            DrawMarkers(mini, centre);
+        }
 
-            used = 0;
-            Quaternion toMap = Quaternion.Euler(0f, -camYaw, 0f);
-            IslandController island = IslandController.PlayerIsland;
+        private void ScanNow()
+        {
+            if (Time.unscaledTime < nextScan)
+                return;
+            nextScan = Time.unscaledTime + 0.5f;
+            Scan();
+        }
 
+        /// <summary>Everything on the map, then hides the markers left over from the last frame.</summary>
+        private void DrawMarkers(View v, Vector3 playerPos)
+        {
+            v.used = 0;
             foreach (ClimbSpot l in ladders)
                 if (l != null && l.isActiveAndEnabled)
                 {
-                    Marker(l.Bottom, centre, toMap, square, LadderColor, 7f, false);
-                    Marker(l.Top, centre, toMap, square, LadderColor, 7f, false);
+                    Marker(v, l.Bottom, square, LadderColor, 7f, false);
+                    Marker(v, l.Top, square, LadderColor, 7f, false);
                 }
             foreach (var (camp, campIsland) in camps)
                 if (camp != null && !camp.FirstGroupCleared)
-                    Marker(camp.transform.position, centre, toMap, hoop, CampColor, 17f, false);
+                    Marker(v, camp.transform.position, hoop, CampColor, 17f, false);
             foreach (var (brain, health) in enemies)
                 if (brain != null && brain.isActiveAndEnabled && (health == null || !health.IsDead))
-                    Marker(brain.transform.position, centre, toMap, disc, Mob, 9f, false);
+                    Marker(v, brain.transform.position, disc, Mob, 9f, false);
             foreach (var (fragment, hidden) in fragments)
                 if (fragment != null && fragment.isActiveAndEnabled
-                    && (!hidden || Flat(fragment.transform.position - centre).magnitude < 18f))
-                    Marker(fragment.transform.position, centre, toMap, square, FragmentColor, 11f, false);
+                    && (!hidden || Flat(fragment.transform.position - playerPos).magnitude < 18f))
+                    Marker(v, fragment.transform.position, square, FragmentColor, 11f, false);
             foreach (RaftTravel r in rafts)
                 if (r != null && r.Shown && !r.Aboard)
-                    Marker(r.RaftPosition, centre, toMap, disc, RaftColor, 13f, false);
+                    Marker(v, r.RaftPosition, disc, RaftColor, 13f, false);
 
-            Goal(island, centre, toMap);
-            for (int i = used; i < pool.Count; i++)
-                if (pool[i].enabled)
-                    pool[i].enabled = false;
+            Goal(v, IslandController.PlayerIsland, playerPos);
+            for (int i = v.used; i < v.pool.Count; i++)
+                if (v.pool[i].enabled)
+                    v.pool[i].enabled = false;
         }
 
         /// <summary>The one thing to head for right now, pinned to the edge when out of view.</summary>
-        private void Goal(IslandController island, Vector3 centre, Quaternion toMap)
+        private void Goal(View v, IslandController island, Vector3 playerPos)
         {
             float pulse = 1f + Mathf.Sin(Time.unscaledTime * 4f) * 0.12f;
 
@@ -259,7 +293,7 @@ namespace MistIsles.UI
             {
                 foreach (RaftTravel r in rafts)
                     if (r != null && r.Aboard)
-                        GoalMarker(r.SailingTo, centre, toMap, diamond, LandingColor, 20f * pulse);
+                        GoalMarker(v, r.SailingTo, playerPos, diamond, LandingColor, 20f * pulse);
                 return;
             }
             if (island == null)
@@ -270,7 +304,7 @@ namespace MistIsles.UI
                 Checkpoint card = island.Card;
                 if (card != null && island.CardRevealed)
                 {
-                    GoalMarker(card.transform.position, centre, toMap, diamond, CardColor, 22f * pulse);
+                    GoalMarker(v, card.transform.position, playerPos, diamond, CardColor, 22f * pulse);
                     return;
                 }
                 // fragments missing: the nearest camp that still guards one
@@ -280,7 +314,7 @@ namespace MistIsles.UI
                 {
                     if (camp == null || camp.FirstGroupCleared || campIsland != island)
                         continue;
-                    float d = Flat(camp.transform.position - centre).sqrMagnitude;
+                    float d = Flat(camp.transform.position - playerPos).sqrMagnitude;
                     if (d < best)
                     {
                         best = d;
@@ -288,26 +322,26 @@ namespace MistIsles.UI
                     }
                 }
                 if (nearest != null)
-                    GoalMarker(nearest.Value, centre, toMap, hoop, CampColor, 20f * pulse);
+                    GoalMarker(v, nearest.Value, playerPos, hoop, CampColor, 20f * pulse);
                 return;
             }
             if (island.State == IslandController.IslandState.RuleSolved && island.Guardian != null)
             {
-                GoalMarker(island.Guardian.transform.position, centre, toMap, diamond, BossColor, 24f * pulse);
+                GoalMarker(v, island.Guardian.transform.position, playerPos, diamond, BossColor, 24f * pulse);
                 return;
             }
             if (island.State == IslandController.IslandState.Cleared && island.Raft != null && island.Raft.Shown)
-                GoalMarker(island.Raft.RaftPosition, centre, toMap, diamond, RaftColor, 20f * pulse);
+                GoalMarker(v, island.Raft.RaftPosition, playerPos, diamond, RaftColor, 20f * pulse);
         }
 
-        private void GoalMarker(Vector3 world, Vector3 centre, Quaternion toMap, Sprite sprite, Color color, float size)
+        private void GoalMarker(View v, Vector3 world, Vector3 playerPos, Sprite sprite, Color color, float size)
         {
-            Vector2 at = Marker(world, centre, toMap, sprite, color, size, true);
-            float dy = world.y - centre.y;
+            Vector2 at = Marker(v, world, sprite, color, size, true);
+            float dy = world.y - playerPos.y;
             if (Mathf.Abs(dy) > 6f)
             {
                 // far above (or below): a small arrow on that side of the marker
-                Image c = Take();
+                Image c = Take(v);
                 c.sprite = chevron;
                 c.color = color;
                 c.rectTransform.sizeDelta = new Vector2(12f, 12f);
@@ -316,19 +350,34 @@ namespace MistIsles.UI
             }
         }
 
-        /// <summary>Puts a marker on the map; returns where it went. Out of range: hidden, or pinned to the edge.</summary>
-        private Vector2 Marker(Vector3 world, Vector3 centre, Quaternion toMap, Sprite sprite, Color color, float size, bool pinToEdge)
+        /// <summary>Puts a marker on the map; returns where it went. Out of view: hidden, or pinned to the edge.</summary>
+        private Vector2 Marker(View v, Vector3 world, Sprite sprite, Color color, float size, bool pinToEdge)
         {
-            Vector3 local = toMap * (world - centre);
-            Vector2 p = new Vector2(local.x, local.z) * (radiusPx / range);
-            float edge = radiusPx - size * 0.5f - 3f;
-            if (p.magnitude > edge)
+            Vector2 p = ToMap(v, world);
+            float margin = size * 0.5f + 3f;
+            if (v.round)
             {
-                if (!pinToEdge)
-                    return p;
-                p = p.normalized * edge;
+                float edge = v.radius - margin;
+                if (p.magnitude > edge)
+                {
+                    if (!pinToEdge)
+                        return p;
+                    p = p.normalized * edge;
+                }
             }
-            Image img = Take();
+            else
+            {
+                Vector2 lim = v.half - new Vector2(margin, margin);
+                if (Mathf.Abs(p.x) > lim.x || Mathf.Abs(p.y) > lim.y)
+                {
+                    if (!pinToEdge)
+                        return p;
+                    float k = Mathf.Min(Mathf.Abs(p.x) > 0.01f ? lim.x / Mathf.Abs(p.x) : float.MaxValue,
+                                        Mathf.Abs(p.y) > 0.01f ? lim.y / Mathf.Abs(p.y) : float.MaxValue);
+                    p *= Mathf.Min(1f, k);
+                }
+            }
+            Image img = Take(v);
             img.sprite = sprite;
             img.color = color;
             img.rectTransform.sizeDelta = new Vector2(size, size);
@@ -337,14 +386,20 @@ namespace MistIsles.UI
             return p;
         }
 
-        private Image Take()
+        private static Vector2 ToMap(View v, Vector3 world)
         {
-            if (used == pool.Count)
+            Vector3 local = v.toMap * (world - v.centre);
+            return new Vector2(local.x, local.z) * v.pxPerMetre;
+        }
+
+        private static Image Take(View v)
+        {
+            if (v.used == v.pool.Count)
             {
-                RectTransform rt = UIFactory.Rect("Marker", markers, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(10f, 10f));
-                pool.Add(AddImage(rt, disc, Color.white));
+                RectTransform rt = UIFactory.Rect("Marker", v.parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(10f, 10f));
+                v.pool.Add(AddImage(rt, disc, Color.white));
             }
-            Image img = pool[used++];
+            Image img = v.pool[v.used++];
             img.enabled = true;
             return img;
         }
