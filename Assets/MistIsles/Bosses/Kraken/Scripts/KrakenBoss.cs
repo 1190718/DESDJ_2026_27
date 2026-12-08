@@ -153,8 +153,15 @@ namespace MistIsles.Bosses.Kraken
         void FindPlayer()
         {
             if (player != null) return;
-            var go = GameObject.FindGameObjectWithTag(playerTag);
-            if (go != null) player = go.transform;
+            // several objects can carry the tag (the hero model under the PlayerArmature does):
+            // the one that moves the character is the one with the CharacterController
+            foreach (var go in GameObject.FindGameObjectsWithTag(playerTag))
+            {
+                if (go == null || !go.activeInHierarchy) continue;
+                var cc = go.GetComponentInParent<CharacterController>();
+                if (cc != null) { player = cc.transform; return; }
+                if (player == null) player = go.transform;
+            }
         }
 
         void Update()

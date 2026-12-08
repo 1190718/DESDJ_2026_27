@@ -125,6 +125,8 @@ namespace MistIsles.Enemies
         private void Awake()
         {
             agent = GetComponent<NavMeshAgent>();
+            // ladders between cliff terraces are for the player: creatures stay on their own terrace
+            agent.areaMask &= ~(1 << MistIsles.World.ClimbSpot.LinkArea);
             health = GetComponent<Health>();
             animator = GetComponentInChildren<Animator>();
             home = transform.position;

@@ -207,12 +207,33 @@ namespace MistIsles.World
             refill = null;
         }
 
+        private static float? seaLevel;
+
+        /// <summary>The ocean's height (the NavMesh runs on under the sea on the beaches).</summary>
+        private static float SeaLevel
+        {
+            get
+            {
+                if (seaLevel == null)
+                {
+                    GameObject ocean = GameObject.Find("Ocean");
+                    seaLevel = ocean != null ? ocean.transform.position.y : float.NegativeInfinity;
+                }
+                return seaLevel.Value;
+            }
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => seaLevel = null;
+
         private bool RandomPoint(out Vector3 point)
         {
-            for (int i = 0; i < 12; i++)
+            // dry ground first; a point in the sea only if the camp has nothing else around it
+            for (int i = 0; i < 24; i++)
             {
                 Vector2 r = UnityEngine.Random.insideUnitCircle * radius;
-                if (NavMesh.SamplePosition(transform.position + new Vector3(r.x, 0f, r.y), out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+                if (NavMesh.SamplePosition(transform.position + new Vector3(r.x, 0f, r.y), out NavMeshHit hit, 2.5f, NavMesh.AllAreas)
+                    && (hit.position.y >= SeaLevel + 0.15f || i >= 18))
                 {
                     point = hit.position;
                     return true;

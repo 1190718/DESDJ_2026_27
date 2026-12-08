@@ -73,7 +73,7 @@ namespace MistIsles.Player
 
         private void Update()
         {
-            if (GamePause.IsPaused || health.IsDead || MistIsles.World.RaftTravel.PlayerAboard)
+            if (GamePause.IsPaused || health.IsDead || MistIsles.World.RaftTravel.PlayerAboard || MistIsles.World.ClimbSpot.PlayerClimbing)
                 return;
             if (attackAction.WasPressedThisFrame() && Time.time >= nextAttack)
                 StartCoroutine(Attack());

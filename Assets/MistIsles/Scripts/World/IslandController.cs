@@ -31,6 +31,7 @@ namespace MistIsles.World
     /// off its shore (PlayerBoundary and the raft both ask Locked). When the last island is
     /// cleared the game's end card appears.
     /// </summary>
+    [DefaultExecutionOrder(-50)]
     public class IslandController : MonoBehaviour
     {
         public enum IslandState { Unsolved, RuleSolved, Cleared }
@@ -80,6 +81,10 @@ namespace MistIsles.World
         public string IslandName => islandName;
         public IslandRule Rule => rule;
         public Transform RespawnPoint => respawnPoint;
+        /// <summary>The island's rule card, its guardian and the raft on to the next island (for the minimap).</summary>
+        public Checkpoint Card => card;
+        public IslandGuardian Guardian => guardian;
+        public RaftTravel Raft => raft;
         public Bounds Area => area;
         public bool HintPurchased { get; set; }
         public int FragmentsFound { get; private set; }
@@ -164,6 +169,7 @@ namespace MistIsles.World
 
         private void Awake()
         {
+            FitAreaToGeometry();
             foreach (EnemyBrain e in GetComponentsInChildren<EnemyBrain>(true))
             {
                 e.SetRule(rule);
@@ -211,6 +217,12 @@ namespace MistIsles.World
             if (CardRevealed)
             {
                 card.SetSealed(false);
+                // the card must also be touchable (and shown) even if an earlier island was skipped
+                CheckpointManager manager = FindAnyObjectByType<CheckpointManager>();
+                if (manager != null)
+                    manager.Unlock(card);
+                else
+                    card.SetCheckpointActive(true);
                 AudioManager.Play(Sfx.MistLift);
                 if (retrying)
                 {
@@ -521,6 +533,43 @@ namespace MistIsles.World
                 guardian.Awaken();
             else
                 Clear();
+        }
+
+        /// <summary>
+        /// The island's area (confinement, mist, "which island am I on") is saved by the setup tool.
+        /// If the island was moved or resized afterwards, that saved box no longer covers it: then
+        /// it is recomputed here from the island's own scenery (same margins as the setup tool).
+        /// An area that still covers the island (also one adjusted by hand) is left alone.
+        /// </summary>
+        private void FitAreaToGeometry()
+        {
+            bool any = false;
+            var geo = new Bounds(transform.position, Vector3.zero);
+            foreach (Renderer r in GetComponentsInChildren<Renderer>())
+            {
+                if (UnderMistIsles(r.transform) || r.GetComponentInParent<Checkpoint>() != null || r.GetComponentInParent<NavMeshAgent>() != null)
+                    continue;
+                if (!any) { geo = r.bounds; any = true; }
+                else geo.Encapsulate(r.bounds);
+            }
+            if (!any)
+                return;
+            float geoArea = geo.size.x * geo.size.z;
+            float ox = Mathf.Max(0f, Mathf.Min(area.max.x, geo.max.x) - Mathf.Max(area.min.x, geo.min.x));
+            float oz = Mathf.Max(0f, Mathf.Min(area.max.z, geo.max.z) - Mathf.Max(area.min.z, geo.min.z));
+            if (geoArea <= 0.01f || (area.Contains(new Vector3(geo.center.x, area.center.y, geo.center.z)) && ox * oz >= geoArea * 0.5f))
+                return;
+            geo.Expand(new Vector3(12f, 40f, 12f));
+            Debug.LogWarning($"[Mist Isles] {islandName}: its saved area did not cover the island any more (moved or resized?). Using {geo.center} size {geo.size}. Run Tools > Mist Isles > Set Up All Islands to save it.", this);
+            area = geo;
+        }
+
+        private static bool UnderMistIsles(Transform t)
+        {
+            for (; t != null; t = t.parent)
+                if (t.name.StartsWith("MistIsles"))
+                    return true;
+            return false;
         }
 
         /// <summary>Editor/dev cheat: free the island at once (the raft appears).</summary>

@@ -3,6 +3,7 @@ using MistIsles.Core;
 using MistIsles.Player;
 using MistIsles.Rules;
 using MistIsles.UI;
+using MistIsles.World;
 using StarterAssets;
 using UnityEngine;
 
@@ -62,7 +63,9 @@ namespace MistIsles.Guardian
                 Debug.LogWarning("[Mist Isles] KrakenGuardian has no kraken prefab. Run Tools > Mist Isles > Kraken > Setup Kraken Assets, then the island 3 setup.", this);
                 return;
             }
-            GameObject go = Instantiate(krakenPrefab, transform.position, transform.rotation, transform.parent);
+            // Not parented under the island: a resized island would stretch the kraken (and its reach).
+            Vector3 at = OpenWaterSpot(out Quaternion facing);
+            GameObject go = Instantiate(krakenPrefab, at, facing);
             go.name = "Kraken";
             boss = go.GetComponent<KrakenBoss>();
             if (boss == null)
@@ -92,6 +95,55 @@ namespace MistIsles.Guardian
             boss.onWeakPointHit.AddListener(() => AudioManager.Play(Sfx.HitFlesh, boss.transform.position, 0.05f, 1.3f));
             boss.onSlamImpact.AddListener(at => AudioManager.Play(Sfx.GuardianSlam, at, 0.05f, 0.8f));
             boss.onRoar.AddListener(() => AudioManager.Play(Sfx.GuardianRoar, boss.transform.position, 0f));
+        }
+
+        /// <summary>
+        /// Where the kraken rises: its own spot if the water there is open, otherwise the first open
+        /// spot further out to sea (away from the island's middle). It rises from under the water,
+        /// so a rock above it means it comes up inside the rock.
+        /// </summary>
+        private Vector3 OpenWaterSpot(out Quaternion facing)
+        {
+            Vector3 start = transform.position;
+            facing = transform.rotation;
+            IslandController island = GetComponentInParent<IslandController>();
+            Vector3 centre = island != null ? island.Area.center : start - transform.forward * 10f;
+            Vector3 outward = start - centre;
+            outward.y = 0f;
+            outward = outward.sqrMagnitude > 0.01f ? outward.normalized : -transform.forward;
+            for (float d = 0f; d <= 30f; d += 1f)
+            {
+                Vector3 p = start + outward * d;
+                if (!OpenWater(p))
+                    continue;
+                if (d > 0f)
+                {
+                    facing = Quaternion.LookRotation(-outward);
+                    Debug.Log($"[Mist Isles] The kraken's spot was inside rock; it rises {d:0} m further out at {p}. Move 'KrakenGuardian' in the scene to choose another spot.", this);
+                }
+                return p;
+            }
+            return start;
+        }
+
+        /// <summary>No solid scenery in the column the kraken's body rises through.</summary>
+        private static bool OpenWater(Vector3 p)
+        {
+            const float radius = 3.5f;
+            Collider[] hits = Physics.OverlapCapsule(p + Vector3.up * (radius - 0.5f), p + Vector3.up * 8f, radius,
+                                                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            Transform player = PlayerLocator.Player;
+            foreach (Collider c in hits)
+            {
+                if (c.gameObject.layer == 4 || c.gameObject.name == "Ocean")
+                    continue;
+                if (player != null && c.transform.IsChildOf(player))
+                    continue;
+                if (c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic)
+                    continue;
+                return false;
+            }
+            return true;
         }
 
         public override void Awaken()

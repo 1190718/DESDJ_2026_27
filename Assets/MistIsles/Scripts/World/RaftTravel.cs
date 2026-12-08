@@ -35,7 +35,9 @@ namespace MistIsles.World
     /// hut): the character controller keeps running (so the camera can still be rotated), and after
     /// it has moved each frame the player is put back on the deck (execution order 200, before the
     /// camera's LateUpdate). Walking/jump animation is cancelled, so the character just stands.
-    /// Stepping ashore is only offered onto walkable ground (an island's NavMesh) above the water.
+    /// Stepping ashore is only offered onto walkable ground (an island's NavMesh) above the water
+    /// from which the island's start point can be reached on foot (or by its ladders), so the
+    /// player is never put on a ledge cut off by cliffs.
     ///
     /// The raft starts exactly where it was placed in the scene. Only if that spot is not open
     /// water does it move itself out to sea, towards its destination.
@@ -111,13 +113,19 @@ namespace MistIsles.World
         // what the last frame of sailing did, for the trace: 0 idle, 1 straight, 2 slid, 3 blocked
         private int lastMove;
         private float blockedTime;
+        private float nextShoreCheck;
+        // Unity objects with a native side (NavMeshPath) cannot be created in a field initializer:
+        // it throws while the component is built and leaves the fields after it unset. Made on first use.
+        private NavMeshPath shorePath;
         private Vector2 lastInput;
 #if UNITY_EDITOR
-        private readonly System.Text.StringBuilder trace = new System.Text.StringBuilder();
+        private System.Text.StringBuilder trace = new System.Text.StringBuilder();
         private float nextTraceFlush;
 #endif
 
         public bool AtFarShore => atFarShore;
+        /// <summary>Where the raft is sailing for right now: the landing, or back home.</summary>
+        public Vector3 SailingTo => atFarShore || destination == null ? transform.position : destination.position;
         public bool Aboard => aboard;
         public bool Shown => shown;
         public string DestinationName => destinationName;
@@ -379,7 +387,7 @@ namespace MistIsles.World
         {
             Bob(0f);
             Transform p = PlayerLocator.Player;
-            bool near = p != null && !GamePause.IsPaused && PlayerLocator.IsAlive
+            bool near = p != null && !GamePause.IsPaused && PlayerLocator.IsAlive && !ClimbSpot.PlayerClimbing
                         && Vector3.Distance(Flat(p.position), Flat(pivot.position)) <= interactRadius;
             SetPrompt(near ? "Press E to board the raft" : null);
             if (near && interact.WasPressedThisFrame())
@@ -388,6 +396,10 @@ namespace MistIsles.World
 
         private void Board(Transform p)
         {
+            // the object that moves the character, never a tagged model under it
+            CharacterController root = p.GetComponentInParent<CharacterController>();
+            if (root != null)
+                p = root.transform;
             player = p;
             playerController = p.GetComponent<CharacterController>();
             tpc = p.GetComponent<ThirdPersonController>();
@@ -410,6 +422,8 @@ namespace MistIsles.World
             GameHUD.Toast($"The raft goes where the camera looks: hold W to sail (A / D / S steer the same way). Sail to {to} and press E near its shore to step off.", GameHUD.Neutral, 7f);
             blockedTime = 0f;
 #if UNITY_EDITOR
+            if (trace == null)
+                trace = new System.Text.StringBuilder();
             trace.Clear();
             trace.AppendLine($"# boarded {name} at {pivot.position} yaw {yaw:0.0} | maxSpeed {maxSpeed} accel {acceleration} turn {turnSpeed} " +
                              $"clearance {clearance} headroom {headroom} halfLength {halfLength:0.00} halfWidth {halfWidth:0.00} deck {deck:0.00} " +
@@ -480,7 +494,11 @@ namespace MistIsles.World
             Bob(Mathf.Abs(speed));
             PlaceOnDeck();
 
-            shoreSpot = FindShore();
+            if (Time.time >= nextShoreCheck)
+            {
+                nextShoreCheck = Time.time + 0.12f;
+                shoreSpot = FindShore();
+            }
             IslandController shoreIsland = shoreSpot.HasValue ? IslandController.At(shoreSpot.Value) : null;
             if (shoreIsland != null && shoreIsland.Locked)
             {
@@ -492,11 +510,16 @@ namespace MistIsles.World
                 SetPrompt("Press E to step ashore");
             else
                 SetPrompt(blockedTime > 0.6f ? "Something blocks the raft. Look another way and hold W." : null);
+            // stepping ashore first: nothing after it (the editor trace) can keep the player aboard
+            Vector3? stepTo = shoreSpot;
+            if (stepTo.HasValue && interact.WasPressedThisFrame())
+            {
+                Disembark(stepTo.Value);
+                return;
+            }
 #if UNITY_EDITOR
             Trace(move);
 #endif
-            if (shoreSpot.HasValue && interact.WasPressedThisFrame())
-                Disembark(shoreSpot.Value);
         }
 
 #if UNITY_EDITOR
@@ -506,6 +529,8 @@ namespace MistIsles.World
         /// </summary>
         private void Trace(Vector2 move)
         {
+            if (trace == null)
+                trace = new System.Text.StringBuilder();
             Camera cam = Camera.main;
             float camYaw = cam != null ? cam.transform.eulerAngles.y : 0f;
             string blocker = lastMove >= 2 && lastBlocker != null ? lastBlocker.name.Replace(',', ' ') : "";
@@ -538,7 +563,7 @@ namespace MistIsles.World
         private void FlushTrace()
         {
             nextTraceFlush = Time.unscaledTime + 1f;
-            if (trace.Length == 0)
+            if (trace == null || trace.Length == 0)
                 return;
             try
             {
@@ -687,7 +712,7 @@ namespace MistIsles.World
             atFarShore = arrived;
             player = null;
 #if UNITY_EDITOR
-            trace.AppendLine($"# stepped ashore at {at}");
+            trace?.AppendLine($"# stepped ashore at {at}");
             FlushTrace();
 #endif
         }
@@ -825,12 +850,23 @@ namespace MistIsles.World
             return found;
         }
 
-        /// <summary>The nearest walkable land within reach of the raft, if any.</summary>
+        /// <summary>
+        /// The nearest walkable land within reach of the raft, if any. Walkable means on an island's
+        /// NavMesh and connected to that island's start point (on foot or by its ladders), so a rock
+        /// ledge at the foot of a cliff is never offered. Close to the landing spot the raft sails
+        /// for, stepping off is always offered there.
+        /// </summary>
         private Vector3? FindShore()
         {
             Vector3 c = pivot.position;
             Vector3? best = null;
             float bestDist = float.MaxValue;
+
+            if (!atFarShore && destination != null && Flat(destination.position - c).magnitude <= 16f
+                && GroundBelow(destination.position + Vector3.up * 2f, destination.position.y + 2f, out RaycastHit landingGround)
+                && !IsWater(landingGround.collider))
+                return landingGround.point + Vector3.up * 0.1f;
+
             for (int i = 0; i < 16; i++)
             {
                 Vector3 dir = Quaternion.Euler(0f, i * 22.5f, 0f) * Vector3.forward;
@@ -844,20 +880,39 @@ namespace MistIsles.World
                     float rise = h.point.y - waterY;
                     if (rise < 0.05f)
                         continue; // a slab under the water, not a shore yet
-                    if (h.normal.y < 0.7f || rise > 3f)
+                    if (h.normal.y < 0.7f || rise > 3.5f)
                         break; // a cliff in this direction
-                    // only ground the player can walk on (an island's NavMesh), not a lone rock
-                    if (!NavMesh.SamplePosition(h.point, out NavMeshHit nav, 1.2f, NavMesh.AllAreas))
+                    if (d >= bestDist)
                         break;
-                    if (d < bestDist)
-                    {
-                        bestDist = d;
-                        best = nav.position + Vector3.up * 0.05f;
-                    }
+                    // only ground the player can walk on and leave: an island's NavMesh that leads inland
+                    if (!NavMesh.SamplePosition(h.point, out NavMeshHit nav, 1.2f, NavMesh.AllAreas) || !LeadsInland(nav.position))
+                        break;
+                    bestDist = d;
+                    best = nav.position + Vector3.up * 0.05f;
                     break;
                 }
             }
             return best;
+        }
+
+        /// <summary>
+        /// From this spot the island's start point (where its raft lands, or its respawn point) can
+        /// be reached over the NavMesh, ladders included. Only checked on islands whose terraces the
+        /// setup joined with ladders (they have a MistIsles_Climbs object); elsewhere small steps
+        /// split the NavMesh without cutting anything off, so any walkable ground is fine.
+        /// </summary>
+        private bool LeadsInland(Vector3 spot)
+        {
+            IslandController island = IslandController.At(spot);
+            Transform start = island != null ? island.RespawnPoint : null;
+            Transform climbs = island != null ? island.transform.Find("MistIsles_Climbs") : null;
+            if (start == null || climbs == null || climbs.childCount == 0)
+                return true;
+            if (!NavMesh.SamplePosition(start.position, out NavMeshHit s, 3f, NavMesh.AllAreas))
+                return true;
+            if (shorePath == null)
+                shorePath = new NavMeshPath();
+            return NavMesh.CalculatePath(spot, s.position, NavMesh.AllAreas, shorePath) && shorePath.status == NavMeshPathStatus.PathComplete;
         }
 
         /// <summary>

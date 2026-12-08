@@ -756,6 +756,8 @@ namespace MistIsles.EditorTools
             combat.defaultWeight = 1f;
             combat.avatarMask = mask;
             combat.blendingMode = AnimatorLayerBlendingMode.Override;
+            // IK pass on the base layer: PlayerCrouchPose bends the knees there while crouching
+            layers[0].iKPass = true;
             c.layers = layers;
 
             AnimatorStateMachine sm = combat.stateMachine;
@@ -790,7 +792,7 @@ namespace MistIsles.EditorTools
 
             GameObject island = GameObject.Find("Island_01");
             GameObject island2 = GameObject.Find("Island_02");
-            GameObject player = GameObject.FindGameObjectWithTag("Player");
+            GameObject player = FindPlayer();
             Checkpoint card = island != null ? island.GetComponentInChildren<Checkpoint>(true) : null;
             if (island == null || player == null || card == null)
             {
@@ -800,6 +802,8 @@ namespace MistIsles.EditorTools
 
             var log = new StringBuilder("[Mist Isles] Still Shore setup:\n");
             var rule = AssetDatabase.LoadAssetAtPath<IslandRule>(RulePath);
+            NormalizeIslandScale(island, log);
+            NormalizeIslandScale(island2, log);
 
             RemoveKraken(log);
             SetUpSystems(log);
@@ -842,22 +846,20 @@ namespace MistIsles.EditorTools
             var taken = new List<Vector3> { playerStart, anchor, arena };
             Transform campsRoot = Child(island.transform, "MistIsles_Camps");
             ClearChildren(campsRoot);
-            var compositions = new[]
-            {
-                ("Tide Pools", new[] { slimePrefab, slimePrefab, crabPrefab }),
-                ("Old Campfire", new[] { slimePrefab, turtlePrefab, slimePrefab }),
-                ("Rock Garden", new[] { turtlePrefab, crabPrefab, slimePrefab }),
-                ("Palm Grove", new[] { slimePrefab, crabPrefab, turtlePrefab }),
-            };
+            var compositions = Camps(
+                new[] { "Tide Pools", "Old Campfire", "Rock Garden", "Palm Grove", "Driftwood Bay", "Crab Shallows",
+                        "Sunny Dunes", "Shell Beach", "Gull Point", "Coral Steps", "Salt Flats", "Lagoon Edge" },
+                new[] { slimePrefab, slimePrefab, crabPrefab }, new[] { slimePrefab, turtlePrefab, slimePrefab },
+                new[] { turtlePrefab, crabPrefab, slimePrefab }, new[] { slimePrefab, crabPrefab, turtlePrefab });
             // Camps are spread with farthest-point sampling over the walkable ground baked above,
-            // so they follow the island's current shape. The 4th camp only appears on a big enough
-            // island (enough walkable ground and room to keep camps 10 m apart).
+            // so they follow the island's current shape, and only on dry land (the NavMesh runs on
+            // under the sea on the beaches). As many as fit with 7 m between them.
+            float seaY = WaterLevel();
+            List<Vector3> land = walkable.Where(p => p.y >= seaY + 0.35f).ToList();
             int camps = 0;
             foreach (var (campName, mobs) in compositions)
             {
-                if (camps == 3 && walkable.Count < 500)
-                    break;
-                Vector3? spot = FarthestFrom(walkable, taken, camps < 3 ? 7f : 10f);
+                Vector3? spot = FarthestFrom(land, taken, 7f);
                 if (spot == null)
                     break;
                 taken.Add(spot.Value);
@@ -874,7 +876,7 @@ namespace MistIsles.EditorTools
             Transform hiddenRoot = Child(island.transform, "MistIsles_HiddenFragment");
             ClearChildren(hiddenRoot);
             int hidden = 0;
-            Vector3? hiddenSpot = FarthestFrom(walkable, taken, 4f);
+            Vector3? hiddenSpot = FarthestFrom(land, taken, 4f);
             if (hiddenSpot != null)
             {
                 var frag = (GameObject)PrefabUtility.InstantiatePrefab(fragmentPrefab, hiddenRoot);
@@ -958,11 +960,12 @@ namespace MistIsles.EditorTools
             GetOrAdd<PlayerRespawn>(player);
             if (player.GetComponent<StarterAssets.StarterAssetsInputs>() != null)
                 GetOrAdd<PlayerInputBlocker>(player);
-            if (player.GetComponent<StarterAssets.ThirdPersonController>() != null)
+            if (player.GetComponent<StarterAssets.ThirdPersonController>() is StarterAssets.ThirdPersonController tpc)
             {
                 // water counts as ground, steadier edges, climbing ledges / out of the sea
                 GetOrAdd<PlayerGroundingAssist>(player);
                 log.AppendLine("  Player grounding assist added (stand on water, climb ledges up to 1.9 m from the sea).");
+                TuneMovement(tpc, log);
             }
 
             var ctrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(PlayerControllerPath);
@@ -983,6 +986,36 @@ namespace MistIsles.EditorTools
                 sword.gameObject.SetActive(true);
                 log.AppendLine($"  Enabled the hero's sword ({sword.name}).");
             }
+        }
+
+        /// <summary>
+        /// Less sloppy movement: a sprint of 15 m/s (set on the scene's player) made the run animation
+        /// slide and the character overshoot every turn. Only values still at those old settings are
+        /// changed, so later tweaks in the inspector are kept.
+        /// </summary>
+        private static void TuneMovement(StarterAssets.ThirdPersonController tpc, StringBuilder log)
+        {
+            Undo.RecordObject(tpc, "Movement");
+            var changes = new List<string>();
+            if (tpc.SprintSpeed > 9f)
+            {
+                changes.Add($"sprint {tpc.SprintSpeed:0.#} → 6.5 m/s");
+                tpc.SprintSpeed = 6.5f;
+            }
+            if (Mathf.Approximately(tpc.MoveSpeed, 2f))
+            {
+                changes.Add("walk 2 → 2.2 m/s");
+                tpc.MoveSpeed = 2.2f;
+            }
+            if (Mathf.Approximately(tpc.RotationSmoothTime, 0.12f))
+            {
+                changes.Add("turning 0.12 → 0.08 s");
+                tpc.RotationSmoothTime = 0.08f;
+            }
+            EditorUtility.SetDirty(tpc);
+            log.AppendLine(changes.Count > 0
+                ? $"  Player movement tuned: {string.Join(", ", changes)}. Crouch with Ctrl ({tpc.CrouchSpeed:0.#} m/s, almost silent)."
+                : $"  Player movement kept as set. Crouch with Ctrl ({tpc.CrouchSpeed:0.#} m/s, almost silent).");
         }
 
         private static void SetUpOcean(StringBuilder log)
@@ -1155,10 +1188,14 @@ namespace MistIsles.EditorTools
             EnsureColliders(island2, log);
             Transform existingLanding = island.transform.Find(landingName);
             bool keepLanding = existingLanding != null && island2 != null && IslandBounds(island2).Contains(existingLanding.position);
+            // islands with ladders: the landing must be low ground joined to the rest of the island
+            Vector3? networkLanding = island2 != null && NetworkLandings.TryGetValue(island2.name, out Vector3 found) ? found : (Vector3?)null;
+            if (networkLanding != null)
+                keepLanding = existingLanding != null && existingLanding.position.y - waterY <= 3f && OnNetwork(existingLanding.position, networkLanding.Value);
             Transform landing = Child(island.transform, landingName);
             if (!keepLanding)
             {
-                landing.position = FindLanding(island2, centre) ?? target + Vector3.up * 3f;
+                landing.position = networkLanding ?? FindLandingOnCoast(island2, centre) ?? FindLanding(island2, centre) ?? target + Vector3.up * 3f;
                 Vector3 back = centre - landing.position;
                 back.y = 0f;
                 landing.rotation = back.sqrMagnitude > 0.01f ? Quaternion.LookRotation(-back) : Quaternion.identity;
@@ -1177,6 +1214,12 @@ namespace MistIsles.EditorTools
         /// The imported islands came as scenery; without colliders the player would fall through
         /// them after sailing. Gives every solid mesh without a collider a MeshCollider (static
         /// scenery). Grass, flowers and low levels of detail are skipped so they do not trip the player.
+        /// Trees that bring their own trunk collider are skipped too: the pine trees (UNS_Spruce) have
+        /// a thin capsule on their root, and the mesh collider an earlier version added to their
+        /// branches made a wall the size of the whole tree. Those mesh colliders are removed.
+        /// Models whose own collider is a mesh (the desert rocks and sand of Drowned Isle use a
+        /// simpler level of detail for it) still get one on the detailed mesh, or the player sinks
+        /// into the ground where the two differ.
         /// </summary>
         private static void EnsureColliders(GameObject island2, StringBuilder log)
         {
@@ -1187,9 +1230,10 @@ namespace MistIsles.EditorTools
             {
                 if (mf.sharedMesh == null || mf.GetComponentInParent<Checkpoint>() != null || UnderMistIsles(mf.transform))
                     continue;
-                if (IsFoliage(mf.gameObject))
+                if (IsFoliage(mf.gameObject) || ModelHasCollider(mf.transform, island2.transform))
                 {
-                    // grass and flowers must not trip the player (an earlier version gave them colliders)
+                    // grass and flowers must not trip the player, and trees keep their own trunk collider
+                    // (an earlier version gave them mesh colliders)
                     if (mf.TryGetComponent(out MeshCollider old) && old.sharedMesh == mf.sharedMesh)
                     {
                         Undo.DestroyObjectImmediate(old);
@@ -1204,7 +1248,20 @@ namespace MistIsles.EditorTools
                 added++;
             }
             if (added > 0 || removed > 0)
-                log.AppendLine($"  {island2.name}: added {added} mesh colliders so the player can walk on it, removed {removed} from grass/flowers.");
+                log.AppendLine($"  {island2.name}: added {added} mesh colliders so the player can walk on it, removed {removed} (grass, flowers, and trees that have their own trunk collider).");
+        }
+
+        /// <summary>
+        /// A parent of this mesh (inside the island) has its own simple solid collider (a capsule,
+        /// box or sphere: a tree trunk). A mesh collider on the parent does not count.
+        /// </summary>
+        private static bool ModelHasCollider(Transform mesh, Transform island)
+        {
+            for (Transform a = mesh.parent; a != null && a != island; a = a.parent)
+                foreach (Collider c in a.GetComponents<Collider>())
+                    if (c != null && c.enabled && !c.isTrigger && !(c is MeshCollider))
+                        return true;
+            return false;
         }
 
         private static Vector3? FindLanding(GameObject island2, Vector3 fromCentre)
@@ -1305,6 +1362,15 @@ namespace MistIsles.EditorTools
             return reachable.Count >= 12 ? reachable : all;
         }
 
+        /// <summary>Camp names with their creatures, cycling through the given mixes.</summary>
+        private static (string, GameObject[])[] Camps(string[] names, params GameObject[][] mixes)
+        {
+            var result = new (string, GameObject[])[names.Length];
+            for (int i = 0; i < names.Length; i++)
+                result[i] = (names[i], mixes[i % mixes.Length]);
+            return result;
+        }
+
         /// <summary>The candidate farthest (on the ground plane) from everything already placed.</summary>
         private static Vector3? FarthestFrom(List<Vector3> candidates, List<Vector3> taken, float minDistance)
         {
@@ -1395,7 +1461,10 @@ namespace MistIsles.EditorTools
         private static bool Reachable(Vector3 from, Vector3 to)
         {
             var path = new NavMeshPath();
-            return NavMesh.CalculatePath(from, to, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete;
+            if (NavMesh.CalculatePath(from, to, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete)
+                return true;
+            // islands with ladders: both on the same network counts as reachable
+            return SameNetwork(from, to);
         }
 
         private static Vector3? NearestNavMeshPoint(Vector3 p, float radius)

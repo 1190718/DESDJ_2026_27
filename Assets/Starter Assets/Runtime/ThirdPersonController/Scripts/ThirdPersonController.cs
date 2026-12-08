@@ -4,6 +4,15 @@ using UnityEngine.InputSystem;
 #endif
 
 /* Note: animations are called via the controller for both the character and capsule using animator null checks
+ *
+ * Mist Isles changes (the rest is the Starter Assets controller as imported):
+ *  - Movement feel: constant acceleration / braking instead of the long exponential glide, the
+ *    character moves the way its body faces (no sideways skating while it turns), sharp turns slow
+ *    it down first, less steering in the air, and it follows slopes and steps down instead of
+ *    bouncing off them. The walk/run animation plays at the speed the character really moves.
+ *  - Crouch: hold Ctrl (or click the left stick on a gamepad) to sneak at CrouchSpeed. The capsule
+ *    and the camera go down; it only stands up again where there is room. MistIsles' PlayerCrouchPose
+ *    bends the knees of the model, and PlayerNoise makes crouched steps almost silent.
  */
 
 namespace StarterAssets
@@ -23,10 +32,42 @@ namespace StarterAssets
 
         [Tooltip("How fast the character turns to face movement direction")]
         [Range(0.0f, 0.3f)]
-        public float RotationSmoothTime = 0.12f;
+        public float RotationSmoothTime = 0.08f;
 
-        [Tooltip("Acceleration and deceleration")]
+        [Tooltip("Acceleration and deceleration (animation blending only; movement uses Acceleration / Deceleration)")]
         public float SpeedChangeRate = 10.0f;
+
+        [Header("Movement Feel")]
+        [Tooltip("How fast the character speeds up, in m/s per second")]
+        public float Acceleration = 14.0f;
+
+        [Tooltip("How fast the character stops when the keys are released, in m/s per second")]
+        public float Deceleration = 20.0f;
+
+        [Tooltip("Turns sharper than this (degrees) slow the character down while the body turns")]
+        [Range(30.0f, 180.0f)]
+        public float SharpTurnAngle = 75.0f;
+
+        [Tooltip("How much the character can change speed and direction in the air (0 = none, 1 = as on the ground)")]
+        [Range(0.0f, 1.0f)]
+        public float AirControl = 0.35f;
+
+        [Tooltip("Follow slopes and small steps down instead of bouncing off them")]
+        public bool SnapToGround = true;
+
+        [Header("Crouch")]
+        [Tooltip("Speed while crouching, in m/s")]
+        public float CrouchSpeed = 1.4f;
+
+        [Tooltip("Height of the capsule while crouching, relative to standing")]
+        [Range(0.4f, 1.0f)]
+        public float CrouchHeightFactor = 0.65f;
+
+        [Tooltip("How far the camera goes down while crouching, in metres")]
+        public float CrouchCameraDrop = 0.45f;
+
+        [Tooltip("Ctrl toggles crouching instead of being held")]
+        public bool CrouchToggle = false;
 
         public AudioClip LandingAudioClip;
         public AudioClip[] FootstepAudioClips;
@@ -86,6 +127,20 @@ namespace StarterAssets
         private float _rotationVelocity;
         private float _verticalVelocity;
         private float _terminalVelocity = 53.0f;
+
+        // movement feel / crouch
+        private Vector3 _moveDirection;
+        private float _standHeight;
+        private Vector3 _standCenter;
+        private float _cameraRootHeight;
+        private bool _crouchToggled;
+        private bool _padCrouch;
+
+        /// <summary>True while the character crouches (sneaks).</summary>
+        public bool IsCrouching { get; private set; }
+
+        /// <summary>The speed the character is moving at (m/s along the ground).</summary>
+        public float CurrentSpeed => _speed;
 
         // timeout deltatime
         private float _jumpTimeoutDelta;
@@ -147,6 +202,12 @@ namespace StarterAssets
 #endif
 
             AssignAnimationIDs();
+
+            _standHeight = _controller.height;
+            _standCenter = _controller.center;
+            _moveDirection = transform.forward;
+            if (CinemachineCameraTarget != null)
+                _cameraRootHeight = CinemachineCameraTarget.transform.localPosition.y;
 
             // reset our timeouts on start
             _jumpTimeoutDelta = JumpTimeout;
@@ -215,70 +276,163 @@ namespace StarterAssets
 
         private void Move()
         {
-            // set target speed based on move speed, sprint speed and if sprint is pressed
-            float targetSpeed = _input.sprint ? SprintSpeed : MoveSpeed;
+            float dt = Time.deltaTime;
+            UpdateCrouch(dt);
 
-            // a simplistic acceleration and deceleration designed to be easy to remove, replace, or iterate upon
+            // set target speed based on move speed, sprint speed, crouching and if a move key is pressed
+            bool hasInput = _input.move != Vector2.zero;
+            float targetSpeed = IsCrouching ? CrouchSpeed : _input.sprint ? SprintSpeed : MoveSpeed;
+            float inputMagnitude = _input.analogMovement ? Mathf.Clamp01(_input.move.magnitude) : 1f;
+            targetSpeed = hasInput ? targetSpeed * inputMagnitude : 0.0f;
 
-            // note: Vector2's == operator uses approximation so is not floating point error prone, and is cheaper than magnitude
-            // if there is no input, set the target speed to 0
-            if (_input.move == Vector2.zero) targetSpeed = 0.0f;
-
-            // a reference to the players current horizontal velocity
-            float currentHorizontalSpeed = new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
-
-            float speedOffset = 0.1f;
-            float inputMagnitude = _input.analogMovement ? _input.move.magnitude : 1f;
-
-            // accelerate or decelerate to target speed
-            if (currentHorizontalSpeed < targetSpeed - speedOffset ||
-                currentHorizontalSpeed > targetSpeed + speedOffset)
+            // where the input points, relative to the camera
+            if (hasInput)
             {
-                // creates curved result rather than a linear one giving a more organic speed change
-                // note T in Lerp is clamped, so we don't need to clamp our speed
-                _speed = Mathf.Lerp(currentHorizontalSpeed, targetSpeed * inputMagnitude,
-                    Time.deltaTime * SpeedChangeRate);
-
-                // round speed to 3 decimal places
-                _speed = Mathf.Round(_speed * 1000f) / 1000f;
-            }
-            else
-            {
-                _speed = targetSpeed;
-            }
-
-            _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, Time.deltaTime * SpeedChangeRate);
-            if (_animationBlend < 0.01f) _animationBlend = 0f;
-
-            // normalise input direction
-            Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
-
-            // note: Vector2's != operator uses approximation so is not floating point error prone, and is cheaper than magnitude
-            // if there is a move input rotate player when the player is moving
-            if (_input.move != Vector2.zero)
-            {
+                Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
                 _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg +
                                   _mainCamera.transform.eulerAngles.y;
-                float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
-                    RotationSmoothTime);
 
-                // rotate to face input direction relative to camera position
+                // turn the body towards it (slower in the air)
+                float smoothTime = Grounded ? RotationSmoothTime : RotationSmoothTime / Mathf.Max(0.1f, AirControl);
+                float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity, smoothTime);
                 transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
+
+                // a sharp turn plants the feet: slow down until the body faces the new way
+                float turn = Mathf.Abs(Mathf.DeltaAngle(transform.eulerAngles.y, _targetRotation));
+                if (Grounded && turn > SharpTurnAngle)
+                    targetSpeed *= Mathf.Clamp01(1f - (turn - SharpTurnAngle) / Mathf.Max(1f, 180f - SharpTurnAngle));
             }
 
+            // constant acceleration and braking: quick to start and stop, no long glide
+            float rate = targetSpeed > _speed ? Acceleration : Deceleration;
+            if (!Grounded)
+                rate *= AirControl;
+            _speed = Mathf.MoveTowards(_speed, targetSpeed, rate * dt);
 
-            Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
+            // move the way the body faces (it turns fast), so the feet never skate sideways;
+            // in the air the direction only bends slowly
+            Vector3 facing = transform.forward;
+            facing.y = 0f;
+            facing.Normalize();
+            _moveDirection = Grounded
+                ? facing
+                : Vector3.RotateTowards(_moveDirection, facing, Mathf.PI * AirControl * dt, 0f);
+
+            Vector3 horizontal = _moveDirection * _speed;
+            // follow the ground: along slopes, not into them or off them
+            if (SnapToGround && Grounded && _verticalVelocity <= 0.0f && _speed > 0.01f && GroundNormal(out Vector3 normal))
+                horizontal = Vector3.ProjectOnPlane(horizontal, normal).normalized * _speed;
 
             // move the player
-            _controller.Move(targetDirection.normalized * (_speed * Time.deltaTime) +
-                             new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+            _controller.Move(horizontal * dt + new Vector3(0.0f, _verticalVelocity, 0.0f) * dt);
 
-            // update animator if using character
+            // pushing against a wall: do not keep a speed the body cannot reach
+            Vector3 v = _controller.velocity;
+            float actual = new Vector3(v.x, 0.0f, v.z).magnitude;
+            if (Grounded && _speed > actual + 2.0f)
+                _speed = Mathf.MoveTowards(_speed, actual + 2.0f, Deceleration * dt);
+
+            // the walk / run animation plays at the speed the character really moves
+            float shown = Mathf.Min(_speed, actual + 0.5f);
+            _animationBlend = Mathf.Lerp(_animationBlend, shown, dt * SpeedChangeRate * 1.5f);
+            if (_animationBlend < 0.01f) _animationBlend = 0f;
+
             if (_hasAnimator)
             {
-                _animator.SetFloat(_animIDSpeed, _animationBlend);
-                _animator.SetFloat(_animIDMotionSpeed, inputMagnitude);
+                float blend = _animationBlend;
+                float motionSpeed = 1f;
+                if (IsCrouching)
+                {
+                    // the walk cycle, slowed down to the sneaking speed (the knees are bent by PlayerCrouchPose)
+                    blend = _animationBlend > 0.05f ? MoveSpeed * Mathf.Clamp01(_animationBlend / 0.5f) : 0f;
+                    motionSpeed = Mathf.Clamp(_animationBlend / Mathf.Max(0.1f, MoveSpeed), 0.35f, 1f);
+                }
+                else if (_animationBlend > 6f)
+                {
+                    // faster than the run clip: play it faster instead of sliding
+                    motionSpeed = _animationBlend / 6f;
+                }
+                _animator.SetFloat(_animIDSpeed, blend);
+                _animator.SetFloat(_animIDMotionSpeed, motionSpeed * (_input.analogMovement && hasInput ? Mathf.Max(0.5f, inputMagnitude) : 1f));
             }
+        }
+
+        /// <summary>The ground right under the feet, if it is walkable.</summary>
+        private bool GroundNormal(out Vector3 normal)
+        {
+            normal = Vector3.up;
+            float radius = _controller.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.z) * 0.9f;
+            Vector3 origin = transform.position + Vector3.up * (radius + 0.1f);
+            if (!Physics.SphereCast(origin, radius, Vector3.down, out RaycastHit hit, 0.6f, GroundLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            if (Vector3.Angle(hit.normal, Vector3.up) > _controller.slopeLimit)
+                return false;
+            normal = hit.normal;
+            return true;
+        }
+
+        // ------------------------------------------------------------------ crouch
+
+        private bool CrouchPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            Keyboard keyboard = Keyboard.current;
+            bool held = keyboard != null && (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed);
+            if (CrouchToggle && keyboard != null && (keyboard.leftCtrlKey.wasPressedThisFrame || keyboard.rightCtrlKey.wasPressedThisFrame))
+                _crouchToggled = !_crouchToggled;
+            Gamepad pad = Gamepad.current;
+            if (pad != null && pad.leftStickButton.wasPressedThisFrame)
+                _padCrouch = !_padCrouch;
+            if (_input.sprint)
+            {
+                _padCrouch = false;
+                _crouchToggled = false;
+            }
+            return (CrouchToggle ? _crouchToggled : held) || _padCrouch;
+#else
+            return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+#endif
+        }
+
+        private void UpdateCrouch(float dt)
+        {
+            bool want = CrouchPressed();
+            if (want && !IsCrouching && Grounded)
+                SetCrouch(true);
+            else if (!want && IsCrouching && RoomToStand())
+                SetCrouch(false);
+
+            if (CinemachineCameraTarget != null)
+            {
+                Vector3 local = CinemachineCameraTarget.transform.localPosition;
+                float target = _cameraRootHeight - (IsCrouching ? CrouchCameraDrop : 0.0f);
+                local.y = Mathf.MoveTowards(local.y, target, 2.5f * dt);
+                CinemachineCameraTarget.transform.localPosition = local;
+            }
+        }
+
+        private void SetCrouch(bool crouch)
+        {
+            IsCrouching = crouch;
+            float height = crouch ? _standHeight * CrouchHeightFactor : _standHeight;
+            _controller.height = height;
+            _controller.center = new Vector3(_standCenter.x, _standCenter.y - (_standHeight - height) * 0.5f, _standCenter.z);
+        }
+
+        /// <summary>Nothing above a crouching character where its head would go when standing up.</summary>
+        private bool RoomToStand()
+        {
+            float scale = Mathf.Max(0.01f, transform.lossyScale.y);
+            float radius = _controller.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.z) * 0.95f;
+            Vector3 low = transform.position + Vector3.up * (_controller.height * scale - radius);
+            Vector3 high = transform.position + Vector3.up * (_standHeight * scale - radius);
+            if (high.y <= low.y)
+                return true;
+            const int notWater = ~(1 << 4);
+            foreach (Collider c in Physics.OverlapCapsule(low, high, radius, notWater, QueryTriggerInteraction.Ignore))
+                if (c.transform != transform && !c.transform.IsChildOf(transform))
+                    return false;
+            return true;
         }
 
         private void JumpAndGravity()
@@ -301,7 +455,14 @@ namespace StarterAssets
                     _verticalVelocity = -2f;
                 }
 
-                // Jump
+                // Jump (a crouching character stands up first, if there is room)
+                if (_input.jump && _jumpTimeoutDelta <= 0.0f && IsCrouching)
+                {
+                    if (RoomToStand())
+                        SetCrouch(false);
+                    else
+                        _input.jump = false;
+                }
                 if (_input.jump && _jumpTimeoutDelta <= 0.0f)
                 {
                     // the square root of H * -2 * G = how much velocity needed to reach desired height

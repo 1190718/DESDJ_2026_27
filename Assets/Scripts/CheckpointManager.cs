@@ -25,12 +25,12 @@ public class CheckpointManager : MonoBehaviour
 
     public void CheckpointCompleted(Checkpoint completedCheckpoint)
     {
-        // Make sure the completed checkpoint is the one we're expecting
-        if (currentCheckpointIndex >= checkpoints.Length)
+        // A card at or after the current one (an island cleared with the F8 test key never
+        // completed its card, so the order can skip ahead). Earlier cards are already done.
+        int index = System.Array.IndexOf(checkpoints, completedCheckpoint);
+        if (index < currentCheckpointIndex)
             return;
-
-        if (completedCheckpoint != checkpoints[currentCheckpointIndex])
-            return;
+        currentCheckpointIndex = index;
 
         // If this checkpoint belongs to an island with a hidden rule, the island must be
         // cleared (guardian defeated) before the next checkpoint unlocks.
@@ -40,6 +40,19 @@ public class CheckpointManager : MonoBehaviour
             island.RuleSolved(AdvanceToNextCheckpoint);
         else
             AdvanceToNextCheckpoint();
+    }
+
+    /// <summary>
+    /// Makes an island's card touchable once the island reveals it (all map fragments found),
+    /// even if the card before it was never completed through this manager.
+    /// </summary>
+    public void Unlock(Checkpoint checkpoint)
+    {
+        if (checkpoint == null || checkpoint.IsCompleted)
+            return;
+        if (!checkpoint.gameObject.activeSelf)
+            checkpoint.gameObject.SetActive(true);
+        checkpoint.Initialize(this, true);
     }
 
     private void AdvanceToNextCheckpoint()

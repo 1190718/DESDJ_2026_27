@@ -452,6 +452,9 @@ namespace MistIsles.UI
             objectiveText = UIFactory.Text("Text", obj, "", 24, TextAlignmentOptions.TopLeft, UIFactory.Ink);
             objectiveText.margin = new Vector4(20, 40, 20, 10);
 
+            // round minimap under the objective
+            gameObject.AddComponent<Minimap>().Build(root, new Vector2(-32f, -150f));
+
             // banner, top centre
             RectTransform banner = UIFactory.Rect("Banner", root, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(900f, 130f));
             bannerGroup = banner.gameObject.AddComponent<CanvasGroup>();
